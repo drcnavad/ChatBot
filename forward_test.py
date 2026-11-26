@@ -119,6 +119,7 @@ LIVE_CFG = dict(**{**NOW, "score": "rs_short_63", "sleeve": False}, select=PLAIN
 # Tech rebound sleeve (Chirag, Nov 26, 2026): live from the Fri Nov 27, 2026 decision (sleeves.py) and this paper line.
 REBOUND = be.TECH_REBOUND   # the live sleeve's settings (backtest_engine); this paper line follows them
 REBOUND_LINE = "Live rules + tech rebound sleeve"
+REBOUND_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu")   # Nov 26, 2026 (Chirag): the same line rebalanced on another weekday (paper only; live stays Friday)
 STRATEGIES = [
     dict(name="Half tech half strength, max 4 per sector", select=PLAIN, earnings=None, group="blend",
          rule="Half technical score, half relative strength, top 10, Friday rebalance and Mon-Thu checks, with two "
@@ -245,6 +246,11 @@ STRATEGIES = [
               "Technology stocks by short-term relative strength (not already in the live book, equal weight, max 15% each). "
               "The sleeve is sold on the Friday QQQ closes below its 10-day average and ends when QQQ is back above its "
               "200-day average (full sizing)."),
+    *[dict(name=f"Live rules + sleeve ({day} rebalance)", **LIVE_CFG, rebound=dict(REBOUND), weekday=day,
+           rule=f"Nov 26, 2026 (Chirag): '{REBOUND_LINE}' rebalanced on {day}s instead of Fridays (the week's first session from {day} on when "
+                f"{day} is a holiday), to compare the trading day: the same picks, stretched-buy rule, QQQ halving and tech rebound sleeve "
+                f"(decided on {day}s). Paper only; the live account trades Fridays.")
+      for day in REBOUND_WEEKDAYS],
     dict(name="Live, score-weighted", **LIVE_CFG, score_weight=True,
          rule="Nov 4, 2026 (Chirag): the live line (63-day heavy), but each Friday the 10 picks are weighted by their score instead of equally."),
     dict(name="Live, 8 stocks", **{**LIVE_CFG, "select": {**PLAIN, "n": 8}},
@@ -774,7 +780,8 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     return {"close": c.ffill(), "regime_known": regime_raw.notna(), "stretched": stretched, "stretched_live": stretched_live, "scores": scores, "weights": weights, "eligible": eligible, "vol": vol, "regime": regime,
             "bench": b, "up": up, "ma200": f["ma_200"], "ma10": f["ma_10"], "ma30": f["ma_30"], "ma50": f["ma_50"],
             "qqq50": (qqq > qqq.rolling(50).mean()).reindex(dates).fillna(False),
-            "weekly": weekly, "live_cal": be.winner_rebalance_days(dates, live=True), "earnings": earnings, "atr": atr,
+            "weekly": weekly, "weekdays": {x: weekday_rebalance_days(dates, i) for i, x in enumerate(REBOUND_WEEKDAYS)},
+            "live_cal": be.winner_rebalance_days(dates, live=True), "earnings": earnings, "atr": atr,
             "open": bx["open_ratio"] * c,
             "soon": soon.reindex(index=dates, columns=cols).fillna(False),          # earnings within 5 days (E5)
             "monthly": pd.Series([be.next_sessions(d, 1)[0].month != d.month for d in dates], index=dates),
@@ -860,6 +867,26 @@ def _dnb(inp):
     """Date x Symbol True for sector_mapping.do_not_buy (skipped by every paper strategy from Oct 19, 2026)."""
     c = inp["close"]
     return pd.DataFrame(np.broadcast_to(c.columns.isin(be.sector_mapping.do_not_buy), c.shape), index=c.index, columns=c.columns)
+
+def weekday_rebalance_days(dates, weekday):
+    """Date -> True on each ISO week's `weekday` (0 = Mon) session: the first session on or after it that week (a holiday moves
+    it later), else the week's last session once the week is over (like be.weekly_rebalance_days). The current, unfinished
+    week counts only after its day has come."""
+    d = pd.Series(dates, index=dates)
+    iso = d.dt.isocalendar()
+    out = pd.Series(False, index=dates)
+    for _, g in d.groupby((iso["year"] * 100 + iso["week"]).to_numpy()):
+        on = g[g.dt.weekday >= weekday]
+        if len(on):
+            out[on.iloc[0]] = True
+        elif be.next_sessions(g.iloc[-1], 1)[0].isocalendar()[:2] != g.iloc[-1].isocalendar()[:2]:
+            out[g.iloc[-1]] = True
+    return out
+
+def own_calendar(cfg, inp):
+    """inp with its weekly calendar replaced by the line's own rebalance weekday (cfg["weekday"]); unchanged for the other lines."""
+    day = cfg.get("weekday")
+    return inp if day is None else {**inp, "weekly": inp["weekdays"][day]}
 
 def rebound_trigger(inp, arm=0.15, ma=10):
     """Date -> True while the tech rebound sleeve is on (decided on the weekly rebalance days, carried in between).
@@ -952,6 +979,7 @@ def strategy_targets(cfg, inp):
     """Daily live target weights of one STRATEGIES entry (Date x Symbol). Ranked ones go through the engine's own selection
     code (be.winner_targets): only overrides are passed, WINNER itself is never changed. A "stop" strategy also leaves its
     open-sale prices in inp["open_sells"][name]."""
+    inp = own_calendar(cfg, inp)
     if cfg.get("rebound"):                             # the line without the sleeve + the tech rebound sleeve in its idle cash
         base = strategy_targets({k: v for k, v in cfg.items() if k != "rebound"}, inp)
         return base + rebound_weights(base, inp, **cfg["rebound"])
@@ -1119,6 +1147,7 @@ def rebalance_days(cfg, inp):
     never (only the names they buy or sell trade). None when the inputs carry no calendar."""
     if cfg.get("b200") or cfg.get("event"):                # breakouts / event lines: only their entries / exits trade (10% at entry)
         return None
+    inp = own_calendar(cfg, inp)
     if cfg.get("news"):                                    # Friday-only news sentiment book
         return inp.get("weekly")
     key = {"trend": "weekly"}.get(cfg["weights"]) if cfg.get("weights") else \
