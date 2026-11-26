@@ -117,7 +117,7 @@ SIMPLE = dict(select=PLAIN, earnings=None)                # a plain top-10 strat
 LIVE_CFG = dict(**{**NOW, "score": "rs_short_63", "sleeve": False}, select=PLAIN, calendar="weekly", cool_buys=True,
                 stretch="stretched_live", group="rs")
 # Tech rebound sleeve (Chirag, Nov 26, 2026): live from the Fri Nov 27, 2026 decision (sleeves.py) and this paper line.
-REBOUND = {"n": 5, "arm": 0.15, "ma": 20, "max_weight": 0.15, "sectors": ("Technology", "Communication Services")}
+REBOUND = {"n": 5, "arm": 0.15, "ma": 10, "max_weight": 0.15, "sectors": ("Technology",)}
 REBOUND_LINE = "Live rules + tech rebound sleeve"
 STRATEGIES = [
     dict(name="Half tech half strength, max 4 per sector", select=PLAIN, earnings=None, group="blend",
@@ -239,11 +239,12 @@ STRATEGIES = [
               "more than 15% (8% until Nov 4, 2026) above its 20-day average is not newly bought (a held one in the top 10 is kept); the next "
               "ranks fill the 10 slots. do_not_buy never bought."),
     dict(name=REBOUND_LINE, **LIVE_CFG, rebound=dict(REBOUND),
-         rule="Nov 26, 2026 (Chirag): the live line, plus a tech rebound sleeve in the cash the QQQ filter leaves idle. On a "
-              "Friday when QQQ is 15% or more below its 1-year high, below its 200-day average (weights halved) and closes "
-              "above its 20-day average, the idle cash buys the top 5 Technology / Communication stocks by short-term "
-              "relative strength (not already in the live book, equal weight, max 15% each). The sleeve is sold on the "
-              "Friday QQQ closes below its 20-day average and ends when QQQ is back above its 200-day average (full sizing)."),
+         rule="Nov 26, 2026 (Chirag; 10-day average and Technology only from Nov 26): the live line, plus a tech rebound "
+              "sleeve in the cash the QQQ filter leaves idle. On a Friday when QQQ is 15% or more below its 1-year high, "
+              "below its 200-day average (weights halved) and closes above its 10-day average, the idle cash buys the top 5 "
+              "Technology stocks by short-term relative strength (not already in the live book, equal weight, max 15% each). "
+              "The sleeve is sold on the Friday QQQ closes below its 10-day average and ends when QQQ is back above its "
+              "200-day average (full sizing)."),
     dict(name="Live, score-weighted", **LIVE_CFG, score_weight=True,
          rule="Nov 4, 2026 (Chirag): the live line (63-day heavy), but each Friday the 10 picks are weighted by their score instead of equally."),
     dict(name="Live, 8 stocks", **{**LIVE_CFG, "select": {**PLAIN, "n": 8}},
@@ -859,7 +860,7 @@ def _dnb(inp):
     c = inp["close"]
     return pd.DataFrame(np.broadcast_to(c.columns.isin(be.sector_mapping.do_not_buy), c.shape), index=c.index, columns=c.columns)
 
-def rebound_trigger(inp, arm=0.15, ma=20, **_):
+def rebound_trigger(inp, arm=0.15, ma=10, **_):
     """Date -> True while the tech rebound sleeve is on (decided on the weekly rebalance days, carried in between).
     Armed from the first close at least `arm` below QQQ's 1-year high close while the QQQ regime is off (QQQ at or below
     its 200-day average: weights halved); disarmed when the regime is back on. A rebalance day turns the sleeve on when
@@ -888,10 +889,10 @@ def rebound_trigger(inp, arm=0.15, ma=20, **_):
         out.append(on)
     return pd.Series(out, index=dates)
 
-def rebound_names(inp, d, exclude=(), n=5, sectors=("Technology", "Communication Services"), held=(), **_):
-    """The sleeve's picks on day d: the best short-term RS (the live score) Technology / Communication stocks that are
+def rebound_names(inp, d, exclude=(), n=5, sectors=("Technology",), held=(), **_):
+    """The sleeve's picks on day d: the best short-term RS (the live score) Technology stocks that are
     eligible, not do_not_buy, not in `exclude` (the live book), with a price; earnings within 5 days blocks a NEW buy
-    (a name held in the sleeve is kept). Best first, at most n."""
+    (a name held in the sleeve is kept). Best first, at most n. Technology only (Chirag, Nov 26)."""
     sm = be.sector_mapping
     sc = inp["scores"].get("rs_short_63")
     if sc is None or d not in sc.index:
@@ -920,7 +921,7 @@ def rebound_slot(base_sum, n=5, max_weight=0.15, invested=0.99):
     """One sleeve slot: the idle cash (invested - the live book) split over n names, at most max_weight each."""
     return max(0.0, min((invested - float(base_sum)) / n, max_weight)) if n else 0.0
 
-def rebound_weights(base, inp, n=5, arm=0.15, max_weight=0.15, sectors=("Technology", "Communication Services"), ma=20):
+def rebound_weights(base, inp, n=5, arm=0.15, max_weight=0.15, sectors=("Technology",), ma=10):
     """Date x Symbol sleeve weights next to `base` (the line's own book): on each rebalance day with the trigger on,
     rebound_names(...) at rebound_slot(...) each; carried until the next rebalance day; zero while the trigger is off."""
     on = rebound_trigger(inp, arm=arm, ma=ma)

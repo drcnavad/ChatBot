@@ -1,5 +1,5 @@
 """Live tech rebound sleeve (sleeves.py, Chirag Nov 26, 2026; live from the Fri Nov 27, 2026 decision): WINNER settings
-match the paper line, the sleeve only uses the cash the QQQ filter leaves idle (5 Technology / Communication names, max
+match the paper line, the sleeve only uses the cash the QQQ filter leaves idle (5 Technology names, max
 15% each, combined book <= 99%), its names are kept out of the main book on the next Friday, it is sold when the trigger
 turns off, and an error in the sleeve leaves the main book exactly as without it (fail safe). No broker calls; temp ledger."""
 import copy
@@ -26,9 +26,9 @@ def check(ok, what, got=""):
         FAIL.append(what)
 
 W = be.WINNER.get("tech_rebound") or {}
-check(W.get("n") == 5 and W.get("arm") == 0.15 and W.get("ma") == 20 and W.get("max_weight") == 0.15
-      and tuple(W.get("sectors")) == ("Technology", "Communication Services"),
-      "WINNER['tech_rebound'] = 5 names, 15% fall, 20-day average, 15% cap, tech + communication", W)
+check(W.get("n") == 5 and W.get("arm") == 0.15 and W.get("ma") == 10 and W.get("max_weight") == 0.15
+      and tuple(W.get("sectors")) == ("Technology",),
+      "WINNER['tech_rebound'] = 5 names, 15% fall, 10-day average, 15% cap, Technology only", W)
 check(all(W.get(k) == ft.REBOUND.get(k) for k in ("n", "arm", "ma", "max_weight", "sectors")),
       "live settings = the paper line 'Live rules + tech rebound sleeve'", (W, ft.REBOUND))
 check(be.WINNER.get("sleeves") == {"rs_short": 1.0} and sleeves.HALVES == ("rs_short",),
@@ -68,8 +68,8 @@ sl = i_on["rebound"]
 main = {s: w for s, w in w_on.items() if s not in sl}
 regime_off = sleeves.regime_scale(d, inp) < 1
 if regime_off:
-    check(len(sl) == 5 and all(sm.symbol_sector.get(s) in ("Technology", "Communication Services") for s in sl),
-          "forced on: 5 Technology / Communication names", sl)
+    check(len(sl) == 5 and all(sm.symbol_sector.get(s) == "Technology" for s in sl),
+          "forced on: 5 Technology names", sl)
     check(all(s not in sm.do_not_buy for s in sl) and not (set(sl) & set(tw(o_off))), "sleeve: no do_not_buy, not in the main book", sl)
     check(max(w_on.values()) <= 0.15 + 1e-9 and sum(w_on.values()) <= 0.99 + 1e-6, "combined book: <= 15% each, <= 99% total",
           (max(w_on.values()), sum(w_on.values())))

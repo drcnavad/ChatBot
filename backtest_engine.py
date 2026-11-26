@@ -100,11 +100,11 @@ WINNER = {
     "rebalance_band": 0.01,
     # Tech rebound sleeve (Chirag, Nov 26, 2026; live from the Fri Nov 27, 2026 decision; sleeves.rebound_targets): on a
     # rebalance day while QQQ has been 15%+ below its 1-year high since the regime went off (QQQ at or below its 200-day
-    # average) and QQQ closes above its 20-day average, the cash the regime halving leaves idle buys the top 5
-    # Technology / Communication stocks by short-term RS that are not in the main book (equal slots, max 15% each).
-    # Sold on the Friday QQQ closes below its 20-day average; ends when the regime is back on. None = off.
-    "tech_rebound": {"n": 5, "arm": 0.15, "ma": 20, "max_weight": 0.15,
-                     "sectors": ("Technology", "Communication Services")},
+    # average) and QQQ closes above its 10-day average, the cash the regime halving leaves idle buys the top 5
+    # Technology stocks by short-term RS that are not in the main book (equal slots, max 15% each).
+    # Sold on the Friday QQQ closes below its 10-day average; ends when the regime is back on. None = off.
+    "tech_rebound": {"n": 5, "arm": 0.15, "ma": 10, "max_weight": 0.15,
+                     "sectors": ("Technology",)},
 }
 
 TRADABLE = list(sector_mapping.tradable_symbols)
@@ -138,7 +138,7 @@ def winner_label(n_stocks):
     if S.get("halves"):
         return (f"RS-S-U{n_stocks}", "Live: Short-term relative strength, skip stretched buys (from Fri Nov 6, 2026) - "
                 "10/21/63-day relative strength (63-day x2 from Nov 6), top 10 (max 4 per sector) equal weight (~9.9%), Fridays only (no Mon-Thu trades); a stock more than 15% above its 20-day average is not newly bought (held ones kept); blocked picks replaced down to rank 20, "
-                f"soft QQQ regime" + ("; tech rebound sleeve in the idle cash (QQQ 15%+ off its high, above its 20-day average)"
+                f"soft QQQ regime" + ("; tech rebound sleeve in the idle cash (QQQ 15%+ off its high, above its 10-day average)"
                                       if S.get("tech_rebound") else "") + f" ({n_stocks} stocks)")
     if S.get("score") == "low_vol" and S.get("calendar") == "monthly":
         tag = f"LV-M-U{n_stocks}"

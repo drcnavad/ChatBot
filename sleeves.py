@@ -609,7 +609,7 @@ def rebound_targets(d, inp, main_tw, prev=(), px=None, blocked=None, held=()):
     if not cfg:
         return {}, "off (WINNER['tech_rebound'] not set)"
     d = pd.Timestamp(d).normalize()
-    on = ft.rebound_trigger(inp, arm=cfg.get("arm", 0.15), ma=cfg.get("ma", 20))
+    on = ft.rebound_trigger(inp, arm=cfg.get("arm", 0.15), ma=cfg.get("ma", 10))
     if not bool(on.get(d, False)):
         return {}, "trigger not on"
     n = int(cfg.get("n", 5))
