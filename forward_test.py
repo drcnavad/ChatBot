@@ -117,7 +117,7 @@ SIMPLE = dict(select=PLAIN, earnings=None)                # a plain top-10 strat
 LIVE_CFG = dict(**{**NOW, "score": "rs_short_63", "sleeve": False}, select=PLAIN, calendar="weekly", cool_buys=True,
                 stretch="stretched_live", group="rs")
 # Tech rebound sleeve (Chirag, Nov 26, 2026): live from the Fri Nov 27, 2026 decision (sleeves.py) and this paper line.
-REBOUND = {"n": 5, "arm": 0.15, "ma": 10, "max_weight": 0.15, "sectors": ("Technology",)}
+REBOUND = be.TECH_REBOUND   # the live sleeve's settings (backtest_engine); this paper line follows them
 REBOUND_LINE = "Live rules + tech rebound sleeve"
 STRATEGIES = [
     dict(name="Half tech half strength, max 4 per sector", select=PLAIN, earnings=None, group="blend",
@@ -706,7 +706,8 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     by_etf = lambda x: pd.DataFrame({s: x[etf_of[s]] if etf_of[s] in x else np.nan for s in cols}, index=dates)
     bx = bar_features(forward_bars() if bars is None else bars, dates, cols)
     quant, vol, up = quant_score(f, bx["vwap_ratio"]), be.volatility(c), c > f["ma_200"]
-    regime = sig.groupby("Date")["Regime_On"].first().reindex(dates).fillna(0).astype(bool)
+    regime_raw = sig.groupby("Date")["Regime_On"].first().reindex(dates)
+    regime = regime_raw.fillna(0).astype(bool)
     weekly = be.weekly_rebalance_days(dates, live=True)
     ret = lambda n: c / c.shift(n) - 1
     rs_w = lambda w: (be.relative_strength(pd.concat([c, b], axis=1), list(cols), eligible_w=eligible, windows=w)
@@ -770,7 +771,7 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     qqq = b["QQQ"] if "QQQ" in b else pd.Series(np.nan, index=dates)
     # bottom-45 news universe (reconstructed): same order as run_all.news_order on the live RS/score blend
     bottom45 = bottom_news_mask(live.where(eligible), n=45)
-    return {"close": c.ffill(), "stretched": stretched, "stretched_live": stretched_live, "scores": scores, "weights": weights, "eligible": eligible, "vol": vol, "regime": regime,
+    return {"close": c.ffill(), "regime_known": regime_raw.notna(), "stretched": stretched, "stretched_live": stretched_live, "scores": scores, "weights": weights, "eligible": eligible, "vol": vol, "regime": regime,
             "bench": b, "up": up, "ma200": f["ma_200"], "ma10": f["ma_10"], "ma30": f["ma_30"], "ma50": f["ma_50"],
             "qqq50": (qqq > qqq.rolling(50).mean()).reindex(dates).fillna(False),
             "weekly": weekly, "live_cal": be.winner_rebalance_days(dates, live=True), "earnings": earnings, "atr": atr,
@@ -860,13 +861,14 @@ def _dnb(inp):
     c = inp["close"]
     return pd.DataFrame(np.broadcast_to(c.columns.isin(be.sector_mapping.do_not_buy), c.shape), index=c.index, columns=c.columns)
 
-def rebound_trigger(inp, arm=0.15, ma=10, **_):
+def rebound_trigger(inp, arm=0.15, ma=10):
     """Date -> True while the tech rebound sleeve is on (decided on the weekly rebalance days, carried in between).
     Armed from the first close at least `arm` below QQQ's 1-year high close while the QQQ regime is off (QQQ at or below
     its 200-day average: weights halved); disarmed when the regime is back on. A rebalance day turns the sleeve on when
     it is armed and QQQ closes above its `ma`-day average, and off when QQQ closes below that average (it can come back
     on a later Friday while still armed) or the regime is back on. QQQ = the decision-day bench close (the 2:30 PM CT
-    bar; 11 AM CT on early-close days); the regime = signal_analysis Regime_On (the live filter)."""
+    bar; 11 AM CT on early-close days); the regime = signal_analysis Regime_On (the live filter). A day with no Regime_On
+    value (inp["regime_known"] False) or no QQQ close / average never arms or turns the sleeve on."""
     dates = inp["close"].index
     b = inp.get("bench")
     if b is None or "QQQ" not in b:
@@ -874,7 +876,10 @@ def rebound_trigger(inp, arm=0.15, ma=10, **_):
     q = pd.to_numeric(b["QQQ"], errors="coerce").reindex(dates).ffill()
     hi = q.rolling(252, min_periods=1).max()
     avg = q.rolling(ma, min_periods=ma).mean()
+    known = inp.get("regime_known")
     off = ~inp["regime"].reindex(dates).fillna(False).astype(bool)
+    if known is not None:
+        off &= known.reindex(dates).fillna(False).astype(bool)
     above = (q > avg).fillna(False)
     deep = (q <= hi * (1 - arm)).fillna(False)
     wk = inp["weekly"].reindex(dates).fillna(False).astype(bool)
@@ -889,7 +894,7 @@ def rebound_trigger(inp, arm=0.15, ma=10, **_):
         out.append(on)
     return pd.Series(out, index=dates)
 
-def rebound_names(inp, d, exclude=(), n=5, sectors=("Technology",), held=(), **_):
+def rebound_names(inp, d, exclude=(), n=5, sectors=("Technology",), held=()):
     """The sleeve's picks on day d: the best short-term RS (the live score) Technology stocks that are
     eligible, not do_not_buy, not in `exclude` (the live book), with a price; earnings within 5 days blocks a NEW buy
     (a name held in the sleeve is kept). Best first, at most n. Technology only (Chirag, Nov 26)."""

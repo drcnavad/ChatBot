@@ -799,6 +799,10 @@ check("rebound trigger: off on the Friday QQQ closes below its 10-day average",
 check("rebound trigger: re-enters while armed (no new 15% fall needed)", _on.iloc[325:335].any())
 check("rebound trigger: off once the regime is back on", not _on.iloc[340 - 3:].any() and not _on[_fri[_fri >= _rd[335]]].any())
 check("rebound trigger: 20-day variant also works (ma=20)", ft.rebound_trigger(_ri, ma=20).any())
+check("rebound trigger: a day with no Regime_On value never arms / turns on (regime_known False)",
+      not ft.rebound_trigger({**_ri, "regime_known": pd.Series(False, index=_rd)}).any()
+      and ft.rebound_trigger({**_ri, "regime_known": pd.Series(True, index=_rd)}).any())
+check("strategy_inputs: regime_known = the days signal_analysis has a Regime_On value", bool(inp["regime_known"].any()))
 check("rebound trigger: no QQQ in the bench -> never on", not ft.rebound_trigger({**_ri, "bench": pd.DataFrame(index=_rd)}).any())
 check("rebound slot: idle cash / 5, max 15%, never negative",
       abs(ft.rebound_slot(0.495) - 0.099) < 1e-12 and ft.rebound_slot(0.0) == 0.15 and ft.rebound_slot(0.99) == 0.0
@@ -812,7 +816,7 @@ check("registry: 'Live rules + tech rebound sleeve' = the live line + rebound se
 _tg = full.get(ft.REBOUND_LINE)
 _base = full.get(ft.LIVE)
 _sl = (_tg - _base.reindex_like(_tg).fillna(0.0)) if _tg is not None else None
-_trig = ft.rebound_trigger(inp, **ft.REBOUND)
+_trig = ft.rebound_trigger(inp, arm=ft.REBOUND["arm"], ma=ft.REBOUND["ma"])
 check("rebound line: weights within caps and zero sleeve while the trigger is off",
       _sl is not None and _tg.to_numpy().max() <= 0.15 + 1e-12 and _tg.sum(axis=1).max() <= 0.99 + 1e-9
       and float(_sl[~_trig.reindex(_sl.index).fillna(False)].abs().to_numpy().sum()) < 1e-9)

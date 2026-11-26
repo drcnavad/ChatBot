@@ -70,6 +70,13 @@ MAX_WEIGHT = 0.15   # per-stock cap of equity (excess stays cash); paper_trade.M
 # The live rules. The daily pipeline (main_signal_analysis.ipynb), the trade step (paper_trade.py) and the dashboard all
 # read this one dict.
 # Change a rule here, then run `python run_all.py`.
+# Tech rebound sleeve (Chirag, Nov 26, 2026; live from the Fri Nov 27, 2026 decision; sleeves.rebound_targets, paper line
+# forward_test.REBOUND_LINE): on a rebalance day while QQQ has been 15%+ below its 1-year high since the regime went off
+# (QQQ at or below its 200-day average) and QQQ closes above its 10-day average, the cash the regime halving leaves idle
+# buys the top n Technology stocks by short-term RS that are not in the main book (equal slots, max 15% each). Sold on the
+# Friday QQQ closes below its 10-day average; ends when the regime is back on.
+TECH_REBOUND = {"n": 5, "arm": 0.15, "ma": 10, "max_weight": 0.15, "sectors": ("Technology",)}
+
 WINNER = {
     # Live from Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027): 100% "Short-term relative strength, skip stretched
     # buys" (sleeves.py, one sleeve, Reports/sleeve_ledger.json), Friday rebalance only. These fields are the live rules
@@ -98,13 +105,7 @@ WINNER = {
     "halves": True,
     # Rebalance: every pick is brought back to its weight unless it is within 1 point of it (paper_trade.NO_TRADE_BAND = this).
     "rebalance_band": 0.01,
-    # Tech rebound sleeve (Chirag, Nov 26, 2026; live from the Fri Nov 27, 2026 decision; sleeves.rebound_targets): on a
-    # rebalance day while QQQ has been 15%+ below its 1-year high since the regime went off (QQQ at or below its 200-day
-    # average) and QQQ closes above its 10-day average, the cash the regime halving leaves idle buys the top 5
-    # Technology stocks by short-term RS that are not in the main book (equal slots, max 15% each).
-    # Sold on the Friday QQQ closes below its 10-day average; ends when the regime is back on. None = off.
-    "tech_rebound": {"n": 5, "arm": 0.15, "ma": 10, "max_weight": 0.15,
-                     "sectors": ("Technology",)},
+    "tech_rebound": TECH_REBOUND,   # live switch for the sleeve above (None = off); the paper line reads TECH_REBOUND too
 }
 
 TRADABLE = list(sector_mapping.tradable_symbols)

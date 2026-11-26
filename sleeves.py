@@ -35,13 +35,13 @@ LEDGER_HISTORY = os.environ.get("STOCK_ANALYSIS_LEDGER_HISTORY") or os.path.join
 HALVES = ("rs_short",)
 STRATEGY = {"rs_short": "Short-term relative strength, skip stretched buys"}   # Fri Nov 6, 2026 (Chirag)
 LABEL = STRATEGY
-SHORT = STRATEGY  # alias
 VERSION = 4
 # Tech rebound sleeve (Chirag, Nov 26, 2026; live from the Fri Nov 27, 2026 decision): backtest_engine.WINNER["tech_rebound"].
 # Its stocks sit in the rs_short half (same ledger shares and cash, so reconcile / do_not_sell / earnings stop / 9 AM
 # rests are unchanged); the ledger's "rebound" list names them so the main book never absorbs them (finalize_book's held
 # names) and the next Friday re-decides them. Only the cash the QQQ filter leaves idle is used.
 REBOUND_KEY = "rebound"
+REBOUND_CANDIDATES = 15     # ranked Technology names looked at to fill the sleeve's slots (blocked ones are skipped); also priced
 CT = ZoneInfo("America/Chicago")
 
 def config():
@@ -595,10 +595,7 @@ def rebound_config():
 
 def rebound_prev(led):
     """The tech rebound sleeve's symbols in the saved ledger (empty set when none / no ledger)."""
-    try:
-        return {str(x).upper() for x in ((led or {}).get(REBOUND_KEY) or [])}
-    except Exception:
-        return set()
+    return {str(x).upper() for x in ((led or {}).get(REBOUND_KEY) or [])}
 
 def rebound_targets(d, inp, main_tw, prev=(), px=None, blocked=None, held=()):
     """({symbol: weight of the half}, note) for the tech rebound sleeve on decision day d - forward_test's own trigger
@@ -609,14 +606,13 @@ def rebound_targets(d, inp, main_tw, prev=(), px=None, blocked=None, held=()):
     if not cfg:
         return {}, "off (WINNER['tech_rebound'] not set)"
     d = pd.Timestamp(d).normalize()
-    on = ft.rebound_trigger(inp, arm=cfg.get("arm", 0.15), ma=cfg.get("ma", 10))
+    on = ft.rebound_trigger(inp, arm=cfg["arm"], ma=cfg["ma"])
     if not bool(on.get(d, False)):
         return {}, "trigger not on"
-    n = int(cfg.get("n", 5))
+    n = int(cfg["n"])
     main = {s for s, w in (main_tw or {}).items() if w > 0}
     prev, held, blocked, px = set(prev or ()), set(held or ()), dict(blocked or {}), dict(px or {})
-    cands = ft.rebound_names(inp, d, exclude=main, n=3 * n, sectors=tuple(cfg.get("sectors") or ft.REBOUND["sectors"]),
-                             held=prev & held)
+    cands = ft.rebound_names(inp, d, exclude=main, n=REBOUND_CANDIDATES, sectors=tuple(cfg["sectors"]), held=prev & held)
     picks = []
     for s in cands:
         if len(picks) >= n:
@@ -626,8 +622,8 @@ def rebound_targets(d, inp, main_tw, prev=(), px=None, blocked=None, held=()):
             continue
         picks.append(s)
     invested = float(ft.PIN.get("invested") or 0.99)
-    slot = ft.rebound_slot(sum(w for w in (main_tw or {}).values() if w > 0), n=n,
-                           max_weight=float(cfg.get("max_weight", 0.15)), invested=invested)
+    slot = ft.rebound_slot(sum(w for w in (main_tw or {}).values() if w > 0), n=n, max_weight=float(cfg["max_weight"]),
+                           invested=invested)
     if not picks or slot <= 0:
         return {}, "on, but no eligible pick or no idle cash"
     return {s: slot for s in picks}, f"on: {len(picks)} x {slot:.2%}"
@@ -703,10 +699,10 @@ def plan(day, positions, equity, prices, no_buy=None, no_sell=None, fractional=T
     for h in HALVES:                                        # a target / refill candidate with no live price: the saved close
         cands = set(half_weights(h, d, inp).pipe(lambda x: x[x > 0]).index)
         cands |= set(ranking(h, d, inp).index[:exit_rank(h)])   # Mon-Thu refills (rank <= 20) are priced too (Nov 3, 2026)
-        try:                                                # tech rebound sleeve candidates (display / sizing price)
-            import forward_test as ft
+        try:                                                # tech rebound sleeve candidates need a price too (never breaks the plan)
             if h == HALVES[0] and rebound_config():
-                cands |= set(ft.rebound_names(inp, d, n=15))
+                import forward_test as ft
+                cands |= set(ft.rebound_names(inp, d, n=REBOUND_CANDIDATES, sectors=tuple(rebound_config()["sectors"])))
         except Exception:
             pass
         for s in sorted(cands):
@@ -819,6 +815,8 @@ def summary_text(info):
     gone = sorted(set(info.get("unowned") or {}) - kept)
     if gone:
         t += "; sold (not a target): " + ", ".join(gone)
+    if info.get("rebound"):
+        t += "; tech rebound sleeve: " + ", ".join(info["rebound"])
     if abs(info.get("residual", 0.0)) >= 1:
         t += f"; ${info['residual']:,.2f} not explained by the ledger split pro rata"
     return t

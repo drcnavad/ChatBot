@@ -105,7 +105,31 @@ finally:
     sleeves.rebound_targets = orig_rt
 check(tw(o_err) == tw(o_off) and i_err["rebound"] == [], "fail safe: a sleeve error -> the normal book, no sleeve", tw(o_err))
 
-# 5) early-close decision time is unchanged (11:00 AM CT on Fri Nov 27, 2026); the sleeve is part of the same plan()
+# 5) a Mon-Thu run does nothing (not a rebalance day): the sleeve is not evaluated even with the trigger forced on
+raw = sleeves.inputs()                                   # the real calendar: the latest session is not a Friday
+led0 = i_off["ledger"]
+held0 = {s: float(q) for s, q in led0["halves"]["rs_short"]["shares"].items()}
+ft.rebound_trigger = lambda i, **k: pd.Series(True, index=i["close"].index)
+try:
+    o_mid, i_mid = sleeves.plan(d, held0, EQ, px, ledger=copy.deepcopy(led0), inp=raw, rebalance=False)
+finally:
+    ft.rebound_trigger = orig_trigger
+check(not sleeves.half_day("rs_short", d) and not i_mid["traded"]["rs_short"] and i_mid["rebound"] == []
+      and not (o_mid["Side"].isin(["BUY", "SELL"])).any(),
+      "a Mon-Thu run: no orders and no sleeve even with the trigger forced on", (str(d.date()), i_mid["rebound"]))
+if regime_off and sl:                                    # sleeve held midweek: kept as is (listed, not sold, nothing else traded)
+    held_sl = {s: float(q) for s, q in i_on["ledger"]["halves"]["rs_short"]["shares"].items()}
+    ft.rebound_trigger = lambda i, **k: pd.Series(False, index=i["close"].index)
+    try:
+        o_mid2, i_mid2 = sleeves.plan(d, held_sl, EQ, px, ledger=copy.deepcopy(i_on["ledger"]), inp=raw, rebalance=False)
+    finally:
+        ft.rebound_trigger = orig_trigger
+    check(i_mid2["rebound"] == sorted(sl) and not (o_mid2["Side"] == "SELL").any(),
+          "a Mon-Thu run with the sleeve held: names stay in the ledger list, nothing sold (even with the trigger off)", i_mid2["rebound"])
+check("Tech rebound sleeve" not in sleeves.summary_text(i_off) and "tech rebound sleeve:" in sleeves.summary_text(i_on if regime_off else {**i_off, "rebound": ["X"]}),
+      "summary text names the sleeve only when it holds names")
+
+# 6) early-close decision time is unchanged (11:00 AM CT on Fri Nov 27, 2026); the sleeve is part of the same plan()
 check(be.is_early_close(pd.Timestamp("2026-11-27")) and be.decision_time_ct(pd.Timestamp("2026-11-27")) == (11, 0),
       "Fri Nov 27, 2026: early close, decision at 11:00 AM CT")
 
