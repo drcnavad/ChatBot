@@ -772,6 +772,50 @@ _src = _ins.getsource(ft.strategy_targets)
 check("Worst news: strategy_targets news branch does not consult earnings / soon",
       'cfg.get("news")' in _src and "earnings" not in _src.split('cfg.get("news")')[1].split("elif")[0])
 
+# ---- Tech rebound sleeve trigger (Nov 26, 2026): armed at 15% below the 1-year high while the regime is off, on when a
+# rebalance day closes above the 20-day average, off below it, disarmed (and off) when the regime is back on.
+import numpy as _np
+_rd = pd.bdate_range("2025-01-01", periods=340)
+_q = pd.Series(100.0, index=_rd)
+_q.iloc[260:290] = _np.linspace(100, 80, 30)          # a 20% fall (armed once <= 85)
+_q.iloc[290:300] = 78.0                               # below the 20-day average
+_q.iloc[300:315] = _np.linspace(80, 90, 15)            # rebound above the 20-day average
+_q.iloc[315:325] = 82.0                               # back below the 20-day average
+_q.iloc[325:340] = _np.linspace(84, 95, 15)            # above again (still armed: re-entry allowed)
+_reg = pd.Series(False, index=_rd); _reg.iloc[:262] = True; _reg.iloc[335:] = True    # regime back on from day 335
+_wk = pd.Series(_rd.weekday == 4, index=_rd)
+_ri = {"close": pd.DataFrame({"AAA": 1.0}, index=_rd), "bench": pd.DataFrame({"QQQ": _q}), "regime": _reg, "weekly": _wk}
+_on = ft.rebound_trigger(_ri)
+_ma = _q.rolling(20).mean()
+_fri = _rd[_wk.to_numpy()]
+check("rebound trigger: off before the fall (regime on / not 15% down)", not _on.iloc[:285].any())
+check("rebound trigger: changes only on rebalance days (Friday-only, no Mon-Thu change)",
+      all(_on.iloc[i] == _on.iloc[i - 1] for i in range(1, len(_rd)) if not _wk.iloc[i]))
+_first = _on[_on].index.min()
+check("rebound trigger: first on = a Friday with QQQ above its 20-day average, after the 15% fall",
+      _first is not pd.NaT and _wk[_first] and _q[_first] > _ma[_first] and _q.loc[:_first].min() <= 85, _first)
+check("rebound trigger: off on the Friday QQQ closes below its 20-day average",
+      all(not _on[d] for d in _fri if 315 <= _rd.get_loc(d) < 325 and _q[d] < _ma[d]))
+check("rebound trigger: re-enters while armed (no new 15% fall needed)", _on.iloc[325:335].any())
+check("rebound trigger: off once the regime is back on", not _on.iloc[340 - 3:].any() and not _on[_fri[_fri >= _rd[335]]].any())
+check("rebound trigger: 10-day variant also works (ma=10)", ft.rebound_trigger(_ri, ma=10).any())
+check("rebound trigger: no QQQ in the bench -> never on", not ft.rebound_trigger({**_ri, "bench": pd.DataFrame(index=_rd)}).any())
+check("rebound slot: idle cash / 5, max 15%, never negative",
+      abs(ft.rebound_slot(0.495) - 0.099) < 1e-12 and ft.rebound_slot(0.0) == 0.15 and ft.rebound_slot(0.99) == 0.0
+      and ft.rebound_slot(1.2) == 0.0)
+_rcfg = next((c for c in ft.STRATEGIES if c["name"] == ft.REBOUND_LINE), None)
+check("registry: 'Live rules + tech rebound sleeve' = the live line + rebound settings",
+      _rcfg is not None and _rcfg.get("rebound") == ft.REBOUND and _rcfg.get("cool_buys") and _rcfg.get("score") == "rs_short_63"
+      and ft.REBOUND["n"] == 5 and ft.REBOUND["arm"] == 0.15 and ft.REBOUND["ma"] == 20)
+# Sleeve weights on the fixture inputs: never above 15% per name, total never above 99%, zero whenever the trigger is off.
+_tg = full.get(ft.REBOUND_LINE)
+_base = full.get(ft.LIVE)
+_sl = (_tg - _base.reindex_like(_tg).fillna(0.0)) if _tg is not None else None
+_trig = ft.rebound_trigger(inp, **ft.REBOUND)
+check("rebound line: weights within caps and zero sleeve while the trigger is off",
+      _sl is not None and _tg.to_numpy().max() <= 0.15 + 1e-12 and _tg.sum(axis=1).max() <= 0.99 + 1e-9
+      and float(_sl[~_trig.reindex(_sl.index).fillna(False)].abs().to_numpy().sum()) < 1e-9)
+
 
 print(f"\n{len(FAIL)} failed" if FAIL else "\nFORWARD TEST OK")
 sys.exit(1 if FAIL else 0)

@@ -1,0 +1,113 @@
+"""Live tech rebound sleeve (sleeves.py, Chirag Nov 26, 2026; live from the Fri Nov 27, 2026 decision): WINNER settings
+match the paper line, the sleeve only uses the cash the QQQ filter leaves idle (5 Technology / Communication names, max
+15% each, combined book <= 99%), its names are kept out of the main book on the next Friday, it is sold when the trigger
+turns off, and an error in the sleeve leaves the main book exactly as without it (fail safe). No broker calls; temp ledger."""
+import copy
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(ROOT)
+os.environ["STOCK_ANALYSIS_SLEEVE_LEDGER"] = os.path.join(tempfile.mkdtemp(), "sleeve_ledger.json")
+
+import pandas as pd  # noqa: E402
+import backtest_engine as be  # noqa: E402
+import forward_test as ft  # noqa: E402
+import sector_mapping as sm  # noqa: E402
+import sleeves  # noqa: E402
+
+FAIL = []
+
+def check(ok, what, got=""):
+    print(("PASS " if ok else "FAIL ") + what + ("" if ok else f"  ({got})"))
+    if not ok:
+        FAIL.append(what)
+
+W = be.WINNER.get("tech_rebound") or {}
+check(W.get("n") == 5 and W.get("arm") == 0.15 and W.get("ma") == 20 and W.get("max_weight") == 0.15
+      and tuple(W.get("sectors")) == ("Technology", "Communication Services"),
+      "WINNER['tech_rebound'] = 5 names, 15% fall, 20-day average, 15% cap, tech + communication", W)
+check(all(W.get(k) == ft.REBOUND.get(k) for k in ("n", "arm", "ma", "max_weight", "sectors")),
+      "live settings = the paper line 'Live rules + tech rebound sleeve'", (W, ft.REBOUND))
+check(be.WINNER.get("sleeves") == {"rs_short": 1.0} and sleeves.HALVES == ("rs_short",),
+      "main live book unchanged: one rs_short half (the sleeve lives inside it)")
+
+inp = sleeves.inputs()
+d, inp = sleeves.rebalance_inputs(None, inp)
+px = {s: float(inp["close"].at[d, s]) for s in inp["close"].columns if pd.notna(inp["close"].at[d, s])}
+EQ = 100000.0
+orig_trigger = ft.rebound_trigger
+
+def run(led, force=None, positions=None):
+    ft.rebound_trigger = orig_trigger if force is None else (lambda i, **k: pd.Series(force, index=i["close"].index))
+    try:
+        return sleeves.plan(d, positions or {}, EQ, px, ledger=copy.deepcopy(led), inp=inp, rebalance=True)
+    finally:
+        ft.rebound_trigger = orig_trigger
+
+def tw(orders):
+    o = orders[pd.to_numeric(orders["Target_Weight_%"], errors="coerce").fillna(0) > 0]
+    return dict(zip(o["Symbol"], o["Target_Weight_%"] / 100))
+
+# 1) trigger off: identical to the plan without the sleeve setting
+o_off, i_off = run(None, force=False)
+saved = be.WINNER.pop("tech_rebound")
+try:
+    o_none, i_none = run(None)
+finally:
+    be.WINNER["tech_rebound"] = saved
+check(tw(o_off) == tw(o_none) and i_off["rebound"] == [] and i_off["ledger"]["rebound"] == [],
+      "trigger off: the same orders as with no sleeve at all", (tw(o_off), tw(o_none)))
+
+# 2) forced on: regime halving leaves ~49.5% idle; the sleeve takes it in 5 tech / comm names, <= 15% each, total <= 99%
+o_on, i_on = run(None, force=True)
+w_on = tw(o_on)
+sl = i_on["rebound"]
+main = {s: w for s, w in w_on.items() if s not in sl}
+regime_off = sleeves.regime_scale(d, inp) < 1
+if regime_off:
+    check(len(sl) == 5 and all(sm.symbol_sector.get(s) in ("Technology", "Communication Services") for s in sl),
+          "forced on: 5 Technology / Communication names", sl)
+    check(all(s not in sm.do_not_buy for s in sl) and not (set(sl) & set(tw(o_off))), "sleeve: no do_not_buy, not in the main book", sl)
+    check(max(w_on.values()) <= 0.15 + 1e-9 and sum(w_on.values()) <= 0.99 + 1e-6, "combined book: <= 15% each, <= 99% total",
+          (max(w_on.values()), sum(w_on.values())))
+    check(main == tw(o_off), "forced on: the main book is unchanged", (main, tw(o_off)))
+    check(i_on["ledger"]["rebound"] == sorted(sl), "ledger lists the sleeve names", i_on["ledger"].get("rebound"))
+else:
+    check(sl == [] or sum(w_on.values()) <= 0.99 + 1e-6, "regime on today: no idle cash to use (sleeve <= nothing)", sl)
+
+# 3) next Friday with the sleeve held: its names stay out of the main book; trigger off -> they are sold
+if regime_off and sl:
+    led = i_on["ledger"]
+    held = {s: float(q) for s, q in led["halves"]["rs_short"]["shares"].items()}
+    o_next, i_next = run(led, force=False, positions=held)
+    w_next = tw(o_next)
+    check(not (set(sl) & set(w_next)), "trigger off next Friday: every sleeve name is sold (no target)", w_next)
+    sells = set(o_next.loc[o_next["Side"] == "SELL", "Symbol"])
+    check(set(sl) <= sells, "trigger off next Friday: SELL orders for the sleeve names", sells)
+    check({s: round(w, 4) for s, w in w_next.items()} == {s: round(w, 4) for s, w in tw(o_off).items()} or set(w_next) == set(tw(o_off)),
+          "trigger off next Friday: the main book is the normal book", (w_next, tw(o_off)))
+    o_keep, i_keep = run(led, force=True, positions=held)
+    check(set(i_keep["rebound"]) == set(sl) and set(tw(o_keep)) == set(w_on),
+          "trigger still on next Friday: the same sleeve kept, main book not absorbing it", (i_keep["rebound"], sl))
+    check(not (set(sl) & sleeves.rebound_prev(None)) and sleeves.rebound_prev({"rebound": ["x"]}) == {"X"}, "rebound_prev helper")
+
+# 4) fail safe: an error in the sleeve code skips the sleeve, main book and orders unchanged
+orig_rt = sleeves.rebound_targets
+def boom(*a, **k):
+    raise RuntimeError("test failure")
+sleeves.rebound_targets = boom
+try:
+    o_err, i_err = run(None, force=True)
+finally:
+    sleeves.rebound_targets = orig_rt
+check(tw(o_err) == tw(o_off) and i_err["rebound"] == [], "fail safe: a sleeve error -> the normal book, no sleeve", tw(o_err))
+
+# 5) early-close decision time is unchanged (11:00 AM CT on Fri Nov 27, 2026); the sleeve is part of the same plan()
+check(be.is_early_close(pd.Timestamp("2026-11-27")) and be.decision_time_ct(pd.Timestamp("2026-11-27")) == (11, 0),
+      "Fri Nov 27, 2026: early close, decision at 11:00 AM CT")
+
+print("TECH REBOUND LIVE OK" if not FAIL else f"TECH REBOUND LIVE FAILURES ({len(FAIL)}): {FAIL}")
+sys.exit(1 if FAIL else 0)
