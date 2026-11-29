@@ -200,8 +200,12 @@ def latest_prices(symbols, signal_csv=SIGNAL_CSV):
     return dict(zip(df["Symbol"], df["Close"]))
 
 def current_prices(symbols):
-    """{symbol: latest trade price} from Alpaca market data (read-only, no account calls) - sizes a daytime catch-up at
-    today's prices. {} when unavailable; the plan then uses the decision's closes."""
+    """{symbol: latest trade price} from Alpaca market data (read-only, no account calls).
+
+    Share counts are sized at the decision-bar close; these quotes are a fallback for a name
+    with no decision bar, and a buying-power cap so a later run-up cannot overspend. {} when
+    unavailable; the plan then uses the decision's closes only.
+    """
     try:
         from alpaca.data.requests import StockLatestTradeRequest
 
@@ -2199,9 +2203,12 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
       check completes any unfilled remainder. FAILED submits are staged (no order_id) for the next fill-check; (symbol, side) is recorded so retries skip duplicates.
     - decision (a date): the decision being traded - run_all passes it, so a missed decision caught up later trades
       that decision's picks (its point-in-time ranks) and the freshness check accepts its files.
-    - session=True (run_all: a missed decision caught up during regular hours): sized at current prices
-      (current_prices), nothing is sent here - every order is STAGED with send_now, and run_all sends them at once
-      as regular-hours limit orders in 2-decimal shares (complete_unfilled_orders).
+    - session=True (run_all: the day's decision during regular hours, or a missed decision caught up then):
+      share counts are sized at the decision-bar price (11:00 AM CT on early-close days, 2:30 PM CT otherwise),
+      not the later live quote. Limit orders still go out at the live bid/ask. Live quotes are used only as a
+      fallback for a name with no decision bar, and to cap BUY share counts so a run-up cannot overshoot
+      buying power (1% cushion). Nothing is sent here - every order is STAGED with send_now, and run_all
+      sends them at once as regular-hours limit orders in 2-decimal shares (complete_unfilled_orders).
     - Pending rows of an earlier decision whose catch-up window closed are dropped first (drop_superseded_orders).
     - Appends a row per submitted order to Reports/live_orders_log.csv and returns
       (orders, meta, results_df).
@@ -2251,9 +2258,15 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
                 pass
         live = current_prices(_syms)
         if decision is not None and pd.Timestamp(decision).date() == _today_ct().date():
-            print(f"  Regular hours: sized at current prices ({len(live)} quotes)")
+            print(f"  Regular hours: share counts sized at the decision-bar price "
+                  f"(11:00 AM CT early close / 2:30 PM CT otherwise); limits at the live quote; "
+                  f"buying-power cap uses the live quote ({len(live)} quotes)")
         else:
-            print(f"  Catch-up in regular hours: sized at current prices ({len(live)} quotes)")
+            print(f"  Catch-up in regular hours: share counts sized at the decision-bar price, "
+                  f"not the later live quote; limits at the live quote; "
+                  f"buying-power cap uses the live quote ({len(live)} quotes)")
+    # live_prices are a fallback for names with no decision-bar close; sleeves.plan overwrites
+    # with the decision-bar close whenever that bar exists, so share counts match the decision.
     orders, meta, targets = plan_orders(target, equity, positions, min_value=min_value, fractional=True,
                                         decision=decision, live_prices=live)
     if meta.get("kept_outside"):
@@ -2269,7 +2282,27 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
     # their proceeds count here; the sequenced submit / morning fill check re-cap BUYs at the
     # actual post-sell buying power.
     planned_sells = orders.loc[orders["Side"] == "SELL", "Est_Value"].sum()
-    orders = apply_buying_power_guard(orders, buying_power + planned_sells, fractional=True)
+    # Cap BUY spending at the live quote (when we have one) so a run-up vs the decision-bar
+    # price cannot overshoot buying power. Share counts stay at the decision size unless cut here.
+    cap_src = orders.copy()
+    if live:
+        for i in cap_src.index[cap_src["Side"] == "BUY"]:
+            sym = str(cap_src.at[i, "Symbol"]).upper()
+            lp = _safe_number(live.get(sym)) or _safe_number(live.get(cap_src.at[i, "Symbol"]))
+            sh = _safe_number(cap_src.at[i, "Shares"])
+            if lp > 0 and sh > 0:
+                cap_src.at[i, "Price"] = lp
+                cap_src.at[i, "Est_Value"] = round(sh * lp, 2)
+    guarded = apply_buying_power_guard(cap_src, buying_power + planned_sells, fractional=True)
+    orders = orders.copy()
+    orders["Side"] = guarded["Side"]
+    orders["Shares"] = guarded["Shares"]
+    for i in orders.index:
+        side, sh, px = orders.at[i, "Side"], _safe_number(orders.at[i, "Shares"]), _safe_number(orders.at[i, "Price"])
+        if side in ("BUY", "SELL") and sh > 0 and px > 0:
+            orders.at[i, "Est_Value"] = round(sh * px, 2)
+        elif str(side).startswith("SKIP"):
+            orders.at[i, "Est_Value"] = 0.0
     skipped_bp = orders[orders["Side"] == "SKIP (no buying power)"]
     if not skipped_bp.empty:
         print(f"  Buying-power guard: {len(skipped_bp)} BUY row(s) SKIPPED - insufficient buying power")

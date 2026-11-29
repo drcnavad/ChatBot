@@ -346,6 +346,17 @@ def write_strategy_picks(day, path=None, inp=None, led=None):
     _, p_inp = rebalance_inputs(d, inp)
     pw = half_weights(HALVES[0], d, p_inp)
     pw = pw[pw > 0]
+    try:  # display only: add the tech rebound sleeve's preview names (never breaks this write or trading)
+        px = {s: float(close.at[d, s]) for s in close.columns if d in close.index and _num(close.at[d, s])}
+        sl, _note = rebound_targets(
+            d, p_inp, {s: float(pw.get(s) or 0.0) for s in pw.index},
+            prev=rebound_prev(led), px=px, held=held)
+        if sl:
+            pw = pw.copy()
+            for s, w in sl.items():
+                pw[s] = float(w)
+    except Exception:
+        pass
     reg = inp.get("regime")
     regime_on = int(bool(reg.get(d, False))) if reg is not None else 0
     symbols = list(dict.fromkeys(list(led_w) + list(pw.index)))
@@ -596,6 +607,34 @@ def regime_scale(d, inp):
     on = bool(r.get(pd.Timestamp(d).normalize(), False)) if r is not None else False
     return 1.0 if on else float(W["regime_scale"])
 
+def regime_flag_known(d, inp):
+    """True when signal_analysis has a Regime_On value for session d (not missing / NaN).
+
+    Missing is not treated as regime-on or regime-off for trading: the live plan holds the
+    current book (see half_plan) until the next decision day with a known flag.
+    """
+    k = None if inp is None else inp.get("regime_known")
+    if k is None:
+        return False
+    d = pd.Timestamp(d).normalize()
+    try:
+        if hasattr(k, "index") and d in k.index:
+            v = k.loc[d]
+        elif hasattr(k, "get"):
+            v = k.get(d, False)
+        else:
+            return False
+    except Exception:
+        return False
+    if v is None:
+        return False
+    try:
+        if v != v:  # NaN
+            return False
+    except Exception:
+        pass
+    return bool(v)
+
 def rebound_config():
     """backtest_engine.WINNER['tech_rebound'] (dict) or None (sleeve off)."""
     import backtest_engine as be
@@ -622,12 +661,18 @@ def rebound_targets(d, inp, main_tw, prev=(), px=None, blocked=None, held=()):
     main = {s for s, w in (main_tw or {}).items() if w > 0}
     prev, held, blocked, px = set(prev or ()), set(held or ()), dict(blocked or {}), dict(px or {})
     cands = ft.rebound_names(inp, d, exclude=main, n=REBOUND_CANDIDATES, sectors=tuple(cfg["sectors"]), held=prev & held)
+    stretch = inp.get("stretched_live") if inp is not None else None
+    stretch_d = stretch.loc[d] if stretch is not None and d in getattr(stretch, "index", []) else None
     picks = []
     for s in cands:
         if len(picks) >= n:
             break
         mine = s in prev and s in held
         if not mine and (s in blocked or not _num(px.get(s))):
+            continue
+        # Same 15%-above-20-day block as the main book: a new sleeve buy that is stretched
+        # is skipped and the next eligible name fills the slot; a held sleeve name is kept.
+        if not mine and stretch_d is not None and bool(stretch_d.get(s, False)):
             continue
         picks.append(s)
     invested = float(ft.PIN.get("invested") or 0.99)
@@ -645,6 +690,13 @@ def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_v
     import paper_trade as pt
     w = half_weights(h, d, inp)  # membership only — weight values are not used for sizing
     trade_today = init or rebalance or half_day(h, d)
+    if trade_today:
+        import backtest_engine as be
+        if be.WINNER.get("use_regime") and not regime_flag_known(d, inp):
+            print("  REGIME UNKNOWN: Regime_On is missing for this decision day — "
+                  "main book held (no rebalance), sleeve unchanged. The next Friday with a "
+                  "known flag will trade, including a buy-back if the regime is on.")
+            trade_today = False
     held_v = {s: q * (_num(px.get(s)) or 0.0) for s, q in st["shares"].items()}
     held_w = pd.Series({s: v / value for s, v in held_v.items()}, dtype=float) if value > 0 else pd.Series(dtype=float)
     picks = sorted(w[w > 0].index.tolist())
@@ -715,8 +767,12 @@ def plan(day, positions, equity, prices, no_buy=None, no_sell=None, fractional=T
         except Exception:
             pass
         for s in sorted(cands):
-            if not _num(px.get(s)) and s in close.columns and d in close.index and _num(close.at[d, s]):
-                px[s] = float(close.at[d, s])
+            if s in close.columns and d in close.index and _num(close.at[d, s]):
+                px[s] = float(close.at[d, s])  # decision bar (11:00 AM CT early close / 2:30 PM CT), not a later quote
+    # Held names and anything already in px also size at that session's decision bar.
+    for s in sorted({str(k).upper() for k in list(px) + list(positions or {})}):
+        if s in close.columns and d in close.index and _num(close.at[d, s]):
+            px[s] = float(close.at[d, s])
     state, unowned, info = reconcile(led, positions, px, equity, shares, fills=fills, pending=pending)
     init = info["init"]
     no_sell = no_sell or {}

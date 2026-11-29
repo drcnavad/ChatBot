@@ -142,5 +142,83 @@ check("Tech rebound sleeve" not in sleeves.summary_text(i_off) and "tech rebound
 check(be.is_early_close(pd.Timestamp("2026-11-27")) and be.decision_time_ct(pd.Timestamp("2026-11-27")) == (11, 0),
       "Fri Nov 27, 2026: early close, decision at 11:00 AM CT")
 
+# 7) stretched-buy block on the sleeve (same as the main book)
+if regime_off and sl:
+    stretch = inp["stretched_live"].copy()
+    main_off = set(tw(o_off))
+    cands = ft.rebound_names(inp, d, exclude=main_off, n=sleeves.REBOUND_CANDIDATES,
+                             sectors=tuple(W.get("sectors") or ("Technology",)))
+    # Prefer a name that the unstretched forced-on plan actually bought.
+    victim = next((s for s in sl if s in cands), cands[0] if cands else None)
+    if victim is not None and d in stretch.index and victim in stretch.columns:
+        stretch.at[d, victim] = True
+        inp_st = {**inp, "stretched_live": stretch}
+        ft.rebound_trigger = lambda i, **k: pd.Series(True, index=i["close"].index)
+        try:
+            o_st, i_st = sleeves.plan(d, {}, EQ, px, ledger=copy.deepcopy(None), inp=inp_st, rebalance=True)
+        finally:
+            ft.rebound_trigger = orig_trigger
+        sl_st = i_st["rebound"]
+        check(victim not in sl_st,
+              "new sleeve buy that is stretched is skipped", (victim, sl_st))
+        check(len(sl_st) == 5,
+              "skipping a stretched new sleeve buy fills the slot with the next eligible name (no idle cash left unused)",
+              sl_st)
+        check(all(sm.symbol_sector.get(s) == "Technology" for s in sl_st),
+              "replacement sleeve names are still Technology", sl_st)
+        # Held stretched name is kept.
+        led_held = i_on["ledger"]
+        held_sh = {s: float(q) for s, q in led_held["halves"]["rs_short"]["shares"].items()}
+        kept = sl[0]
+        stretch2 = inp["stretched_live"].copy()
+        if kept in stretch2.columns and d in stretch2.index:
+            stretch2.at[d, kept] = True
+        inp_kept = {**inp, "stretched_live": stretch2}
+        ft.rebound_trigger = lambda i, **k: pd.Series(True, index=i["close"].index)
+        try:
+            o_k, i_k = sleeves.plan(d, held_sh, EQ, px, ledger=copy.deepcopy(led_held), inp=inp_kept, rebalance=True)
+        finally:
+            ft.rebound_trigger = orig_trigger
+        check(kept in i_k["rebound"],
+              "held sleeve name that goes stretched is kept (same as the main book)",
+              (kept, i_k["rebound"]))
+
+# 8) share counts use the decision-bar close even if a later live quote is passed in
+if sl or tw(o_off):
+    live_px = {s: (px[s] * 1.10 if s in px else 0.0) for s in px}
+    ft.rebound_trigger = lambda i, **k: pd.Series(False, index=i["close"].index)
+    try:
+        o_dec, i_dec = sleeves.plan(d, {}, EQ, px, ledger=None, inp=inp, rebalance=True)
+        o_hi, i_hi = sleeves.plan(d, {}, EQ, live_px, ledger=None, inp=inp, rebalance=True)
+    finally:
+        ft.rebound_trigger = orig_trigger
+    def _tgt(o):
+        m = o[o["Target_Weight_%"].fillna(0) > 0]
+        return {r.Symbol: (round(float(r.Target_Shares), 4), round(float(r.Price), 4)) for r in m.itertuples()}
+    check(_tgt(o_dec) == _tgt(o_hi),
+          "plan() sizes shares at the decision-bar close, ignoring a 10% higher live quote",
+          (_tgt(o_dec), _tgt(o_hi)))
+
+# 9) display-only next-Friday preview includes sleeve names when the sleeve would be on
+if regime_off and sl:
+    saved_to_csv = sleeves.db.to_csv
+    captured = []
+    def _capture(df, path=None, *a, **k):
+        captured.append(df)
+        return df  # never write the live SQLite table
+    sleeves.db.to_csv = _capture
+    ft.rebound_trigger = lambda i, **k: pd.Series(True, index=i["close"].index)
+    try:
+        sleeves.write_strategy_picks(d, path=os.path.join(tempfile.mkdtemp(), "preview_picks.csv"),
+                                     inp=inp, led=i_on["ledger"])
+    finally:
+        sleeves.db.to_csv = saved_to_csv
+        ft.rebound_trigger = orig_trigger
+    picks = captured[0] if captured else pd.DataFrame()
+    prev = set(picks.loc[picks["Provisional_Weight"] > 0, "Symbol"].astype(str)) if len(picks) else set()
+    check(set(sl) <= prev,
+          "dashboard next-Friday preview (Provisional_Weight) includes sleeve names",
+          (sorted(sl), sorted(prev)))
+
 print("TECH REBOUND LIVE OK" if not FAIL else f"TECH REBOUND LIVE FAILURES ({len(FAIL)}): {FAIL}")
 sys.exit(1 if FAIL else 0)

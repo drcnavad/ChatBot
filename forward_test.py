@@ -924,7 +924,9 @@ def rebound_trigger(inp, arm=0.15, ma=10):
 def rebound_names(inp, d, exclude=(), n=5, sectors=("Technology",), held=()):
     """The sleeve's picks on day d: the best short-term RS (the live score) Technology stocks that are
     eligible, not do_not_buy, not in `exclude` (the live book), with a price; earnings within 5 days blocks a NEW buy
-    (a name held in the sleeve is kept). Best first, at most n. Technology only (Chirag, Nov 26)."""
+    (a name held in the sleeve is kept). A new name more than 15% above its 20-day average is skipped (held ones
+    kept), same as the main book's stretched-buy block; the next eligible name fills the slot. Best first, at most n.
+    Technology only (Chirag, Nov 26)."""
     sm = be.sector_mapping
     sc = inp["scores"].get("rs_short_63")
     if sc is None or d not in sc.index:
@@ -946,6 +948,11 @@ def rebound_names(inp, d, exclude=(), n=5, sectors=("Technology",), held=()):
             continue
         if bool(soon_d.get(s, False)) and s not in set(held):
             continue
+        # Same 15%-above-20-day block as the main book: skip a new stretched buy; keep a held name.
+        stretch = inp.get("stretched_live")
+        if s not in set(held) and stretch is not None and d in getattr(stretch, "index", []):
+            if bool(stretch.loc[d].get(s, False) if hasattr(stretch.loc[d], "get") else False):
+                continue
         out.append(s)
     return out
 

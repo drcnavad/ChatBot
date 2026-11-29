@@ -3,8 +3,10 @@ pre-earnings 3x ATR stop of Oct 3, 2026 - the forward test keeps its own ATR var
 
 Rule: on a held stock's earnings day, its price is checked every 30 seconds in the pre-market (4:00-9:30 AM ET),
 regular hours and after hours (until 8 PM ET, 5 PM ET on early-close days). If the price is ever 5% or more below the
-PREVIOUS trading day's regular close, every whole share is sold once with a bid-based limit order (extended-hours
-eligible). A stock on sector_mapping.do_not_sell is never sold by this stop (Chirag, 2026-10-15).
+PREVIOUS trading day's regular close, the position is sold once with a bid-based limit order. In regular hours the
+full held quantity (including any fraction) is sent in one DAY limit, not extended hours, so nothing waits until the
+next 9 AM CT check. Pre/after hours stay whole shares only (extended-hours eligible); a leftover fraction goes to
+the next regular-hours fill check. A stock on sector_mapping.do_not_sell is never sold by this stop (Chirag, 2026-10-15).
 "Earnings day" covers the session where the reaction happens (Reports/earnings_date.csv, Time column):
   - before-open report (AM) on a trading day: that day, all three sessions; the reference is the previous day's close.
   - after-close report (PM) or unknown time: the report day (all three sessions, reference = the previous day's close)
@@ -314,13 +316,16 @@ def _sell(c, q, session, now, state, pending_path):
         if held_now <= 0:
             return "no longer held"
         whole = math.floor(held_now + 1e-9)
-        only_frac = whole < 1 and session == "regular"   # below one share: sold now in regular hours (no extended hours)
-        qty = held_now if only_frac else whole
+        # Regular hours can take fractional shares: sell the full position now in one DAY
+        # limit (no second order). Pre/after hours are whole shares only; the fraction waits
+        # for the next regular-hours fill check (cannot send fractionals in extended hours).
+        in_regular = session == "regular"
+        qty = held_now if in_regular else whole
         limit = pt._tick(q[0] * (1 - pt.LIMIT_OFFSET), False)
         oid, filled = None, 0.0
         if qty > 0:
             req = LimitOrderRequest(symbol=s, qty=qty, side=OrderSide.SELL, time_in_force=TimeInForce.DAY,
-                                    limit_price=limit, extended_hours=not only_frac, client_order_id=stop_cid(s, e, attempt))
+                                    limit_price=limit, extended_hours=not in_regular, client_order_id=stop_cid(s, e, attempt))
             try:
                 order = client.submit_order(req)
             except Exception as err:
@@ -348,7 +353,7 @@ def _sell(c, q, session, now, state, pending_path):
             log_event("failed", "unknown", f"The {s} earnings-day stop sale was sent, but its row for the 9 AM CT check "
                       f"could not be written ({str(err)[:100]}). Check Alpaca: any unfilled rest or fraction must be sold by hand.")
         where = {"pre": "pre-market", "regular": "regular-hours", "after": "after-hours"}[session]
-        sent = (f"Sent a {where} sell order for {qty:g} {'' if only_frac else 'whole '}shares with a limit at ${limit:,.2f} "
+        sent = (f"Sent a {where} sell order for {qty:g} {'' if in_regular else 'whole '}shares with a limit at ${limit:,.2f} "
                 f"(bid ${q[0]:,.2f})" if qty else "No whole share to sell now")
         log_event("ok", "yes" if filled > 0 else "unknown",
                   f"Earnings-day stop: {s} fell to ${(q[0] + q[1]) / 2:,.2f}, {DROP:.0%} or more below the previous close "
@@ -417,7 +422,9 @@ def run_check(now=None, dry_run=False, pending_path=None):
             status = f"watching (quote skipped: {skip})"
         elif q is not None and mid <= c["trigger"]:
             whole = math.floor(c["shares"] + 1e-9)
-            status = (f"AT TRIGGER - would sell {whole:g} whole shares at ${pt._tick(q[0] * (1 - pt.LIMIT_OFFSET), False):,.2f}"
+            sell_qty = c["shares"] if session == "regular" else whole
+            qty_label = "shares" if session == "regular" else "whole shares"
+            status = (f"AT TRIGGER - would sell {sell_qty:g} {qty_label} at ${pt._tick(q[0] * (1 - pt.LIMIT_OFFSET), False):,.2f}"
                       + (f" (quote note: {skip})" if skip else "")) if dry_run else _sell_safe(c, q, session, now, state, pending_path)
         elif dry_run and skip:
             status = f"watching (quote note: {skip})"

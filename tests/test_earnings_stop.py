@@ -2,8 +2,9 @@
 
 Earnings day: AM report -> that day (pre, regular, after); PM / unknown -> that day (all sessions) + the next trading
 day's pre-market and regular session; weekend date -> the next trading day. Reference = the previous trading day's close
-(for the PM next morning: the earnings-day close). At 5% or more below: one whole-share limit SELL at the bid - 0.05%,
-extended_hours, DAY; the fraction to the 9 AM fill check; never twice (state + broker client id); fails closed on
+(for the PM next morning: the earnings-day close). At 5% or more below: one limit SELL at the bid - 0.05%, DAY.
+Regular hours: the full held quantity (including any fraction) in one non-extended order. Pre/after hours: whole
+shares, extended_hours; the fraction to the 9 AM fill check; never twice (state + broker client id); fails closed on
 unreadable reads, missing / stale / wide quotes, open orders and running jobs. The 30-second loop runs only while a held
 stock is watched (one loop at a time). Dry run: no trading client, no files.
 
@@ -155,24 +156,26 @@ check("status: XYZ watched (QQQ has no report), reference 100, trigger 95", list
       and st.Trigger[0] == 95 and st.Status[0] == "watching", st.to_dict("records"))
 check("'watching' run-log row written once", sum("stop watching XYZ" in r["message"] for r in runlog()[n0:]) == 1, runlog()[n0:])
 
-# exactly 5% down in regular hours: one whole-share sale, extended-hours eligible
+# exactly 5% down in regular hours: one sale of the FULL held quantity (fraction included), not extended
 c = Client({"XYZ": 10.4})
 d, acct, made = setup(client=c, quote=(94.98, 95.02))                          # mid 95.00 = exactly 5% below
 n0 = len(runlog())
 run(REG)
 r = c.sent[0] if c.sent else None
-check("exactly 5% below (mid 95.00): one SELL of the 10 whole shares", len(c.sent) == 1 and r.qty == 10 and r.side.value == "sell", c.sent)
-check("limit = bid - 0.05% on the tick, DAY, extended_hours (works in every session)",
-      r and r.limit_price == pt._tick(94.98 * (1 - pt.LIMIT_OFFSET), False) and r.time_in_force.value == "day" and r.extended_hours is True)
+check("exactly 5% below (mid 95.00): one SELL of the full 10.4 shares (fraction sent now, not next 9 AM)",
+      len(c.sent) == 1 and r.qty == 10.4 and r.side.value == "sell", c.sent)
+check("limit = bid - 0.05% on the tick, DAY, not extended (regular hours can take a fraction)",
+      r and r.limit_price == pt._tick(94.98 * (1 - pt.LIMIT_OFFSET), False) and r.time_in_force.value == "day" and r.extended_hours is False)
 check("fixed client order id live-stop-20261029-XYZ", r and r.client_order_id == "live-stop-20261029-XYZ")
 pend = json.load(open(pt.PENDING_ORDERS_JSON))
 row = pend["orders"][0]
-check("pending row: qty 10.4 (the 0.4 fraction for the 9 AM check), order_qty 10, exit, order id",
-      len(pend["orders"]) == 1 and row["qty"] == 10.4 and row["order_qty"] == 10 and row["exit"] is True and row["order_id"] == "oid-0"
+check("pending row: qty 10.4, order_qty 10.4 (full position already sent; pending is only an unfilled-rest record), exit, order id",
+      len(pend["orders"]) == 1 and row["qty"] == 10.4 and row["order_qty"] == 10.4 and row["exit"] is True and row["order_id"] == "oid-0"
       and row["side"] == "SELL" and pend["evening_date"] == "2026-10-29", pend)
 log = [x for x in runlog()[n0:] if "Earnings-day stop: XYZ" in x["message"]]
-check("one run-log row for the sale (money moved unknown until filled)", len(log) == 1 and log[0]["run"] == "Earnings stop"
-      and log[0]["money_moved"] == "unknown" and "fractional" in log[0]["message"], log)
+check("one run-log row for the sale (money moved unknown until filled); no leftover fraction for 9 AM",
+      len(log) == 1 and log[0]["run"] == "Earnings stop"
+      and log[0]["money_moved"] == "unknown" and "9 AM" not in log[0]["message"], log)
 check("the fill-check lock is released", not db.exists(run_all.FILL_LOCK))
 check("no buy back through the last watched day (PM: Fri Oct 30), allowed after",
       set(pt.earnings_stop_blocked("2026-10-30", es.STATE_JSON)) == {"XYZ"} and pt.earnings_stop_blocked("2026-10-31", es.STATE_JSON) == {})
@@ -190,7 +193,10 @@ for t, q, n_sent, name in (("2026-10-30 07:00", (86.0, 86.04), 0, "pre-market 4.
     c = Client({"XYZ": 10.4})
     setup(client=c, quote=q, age=300 if t.endswith("07:00") or t.endswith("17:30") else 0)
     run(at(t))
-    check(f"{name}", len(c.sent) == n_sent and all(x.extended_hours is True and x.qty == 10 for x in c.sent), c.sent)
+    regular = t.endswith("10:15")
+    check(f"{name}", len(c.sent) == n_sent and all(
+        (x.extended_hours is False and x.qty == 10.4) if regular else (x.extended_hours is True and x.qty == 10)
+        for x in c.sent), c.sent)
 c = Client({"AMX": 5})
 setup(held={"AMX": 5}, client=c, quote=(90.0, 90.04), age=300)
 run(at("2026-10-29 17:30"))                                                    # AM report: its after hours are watched
@@ -216,6 +222,14 @@ nine = datetime(2026, 10, 30, 9, 5, tzinfo=run_all.CT)
 check("pre-market sale: the fraction goes to that morning's 9 AM CT check (dated the previous session)",
       ev_day == "2026-10-29" and run_all.fill_check_allowed(nine, pt.PENDING_ORDERS_JSON)[0]
       and pt.superseded_orders(nine, pt.PENDING_ORDERS_JSON) == [], ev_day)
+c = Client({"XYZ": 10.4})
+setup(client=c, quote=(85.4, 85.44), age=0)
+run(at("2026-10-29 17:30"))                                                    # after hours: still whole shares only
+r = c.sent[0] if c.sent else None
+p = json.load(open(pt.PENDING_ORDERS_JSON))["orders"][0]
+check("after-hours sale: 10 whole shares now (extended), 0.4 fraction waits for 9 AM; not a second full sell",
+      len(c.sent) == 1 and r.qty == 10 and r.extended_hours is True
+      and p["qty"] == 10.4 and p["order_qty"] == 10 and p["exit"] is True, (c.sent, p))
 c = Client({"XYZ": 10.4})
 setup(client=c, quote=(85.4, 85.44), age=0)
 run(at("2026-10-30 10:00"))                                                    # a regular-hours sale on a Friday
@@ -342,7 +356,7 @@ with redirect_stdout(buf):
     run(REG, dry_run=True)
 out = buf.getvalue()
 check("dry run: shows the stock at its trigger, no trading client, no order, no files, no run-log row",
-      "AT TRIGGER - would sell 10 whole shares" in out and "XYZ" in out and made == [] and c.sent == [] and len(runlog()) == n0
+      "AT TRIGGER - would sell 10.4 shares" in out and "XYZ" in out and made == [] and c.sent == [] and len(runlog()) == n0
       and not any(db.exists(x) for x in (es.STATE_JSON, es.STATUS_CSV, pt.PENDING_ORDERS_JSON)), out)
 
 src = open(os.path.join(ROOT, "earnings_stop.py")).read()

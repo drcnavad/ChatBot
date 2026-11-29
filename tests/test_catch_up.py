@@ -6,7 +6,7 @@ Mocks and temp files only - no network, no broker calls, no pop-ups, the real Re
     Wed -> Thu/Fri; already done -> nothing; launchd retries limited; holidays (Thu Dec 24 rebalance, Labor Day) and the
     early close (Fri Nov 27).
   * the catch-up trades the missed decision's own picks (load_targets(decision)) and the freshness check accepts its
-    files; a catch-up in regular hours stages every order with send_now at current prices (nothing sent by auto_trade).
+    files; a catch-up in regular hours stages every order with send_now (nothing sent by auto_trade); share counts are sized at the decision-bar price.
   * run_all: a second run never trades a decision another run finished (re-check under the lock); an idle launchd run
     writes no log; update_state merges instead of overwriting; the watchdog stays quiet on idle runs.
 Run: python tests/run_tests.py  (or python tests/test_catch_up.py)
@@ -184,8 +184,9 @@ try:
         _o, meta, res = pt.auto_trade(log_csv=None, decision=pd.Timestamp("2026-10-02"), session=True)
     data = json.load(open(pend))
     check("session catch-up: freshness checked for the missed decision", seen["fresh"].get("decision") == pd.Timestamp("2026-10-02"))
-    check("session catch-up: sized at current prices, the decision's picks", seen["plan"].get("live_prices") == {"AAA": 110.0}
-          and seen["plan"].get("decision") == pd.Timestamp("2026-10-02"))
+    check("session catch-up: the missed decision's picks; live quotes are a fallback / buying-power cap, not the size source",
+          seen["plan"].get("decision") == pd.Timestamp("2026-10-02")
+          and seen["plan"].get("live_prices") == {"AAA": 110.0})
     check("session catch-up: every order STAGED (catch-up), nothing sent by auto_trade",
           res["Status"].str.contains("catch-up").all() and len(res) == 2, res.to_dict("records"))
     check("session catch-up: pending file marked send_now, rows carry the decision and time",
