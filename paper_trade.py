@@ -6,8 +6,8 @@
     python paper_trade.py --submit                                      # manual: DAY market orders, sells first
 
 Live rules (backtest_engine.WINNER['sleeves'], from the 2:30 PM CT run of Tue Oct 27, 2026): planned by sleeves.py
-(plan_sleeve_orders) - 100% forward_test's live line (sleeves.STRATEGY; Friday rebalance only from Nov 4, 2026; was + Mon-Thu exit
-checks), exactly as the forward test runs it. do_not_buy, manual sell blocks (manual_trade.py) and earnings-day stop sales
+(plan_sleeve_orders) - 100% forward_test's live line (sleeves.STRATEGY; Friday rebalance only from Nov 4, 2026),
+exactly as the forward test runs it. do_not_buy, manual sell blocks (manual_trade.py) and earnings-day stop sales
 (earnings_stop.py) are never bought; do_not_sell is never sold. Without sleeves (WINNER['sleeves'] None) plan_orders brings the account to one target
 list: current = Strategy_Weight, provisional = Provisional_Weight, auto = provisional on a rebalance day, else hold.
 auto_trade() (run_all.py --trade) checks the signal files are fresh, then sends sells first and whole-share limit orders at
@@ -533,7 +533,7 @@ def plan_orders(source, account_size, positions=None, picks_csv=PICKS_CSV, signa
     decision) keeps every position unchanged."""
     import backtest_engine as be
     if be.WINNER.get("sleeves") and source in ("auto", "provisional"):
-        # The live sleeve (RS short-term (weekly + Mon–Thu sells), sleeves.py, from Oct 27, 2026); replaces everything below.
+        # The live sleeve (sleeves.py; Friday rebalance only since Nov 4, 2026); replaces everything below.
         return plan_sleeve_orders(source, account_size, positions, picks_csv, signal_csv, decision,
                                   live_prices, min_value, fractional)
     targets, meta = load_targets(source, picks_csv, decision=decision)
@@ -598,7 +598,7 @@ def plan_sleeve_orders(source, account_size, positions=None, picks_csv=PICKS_CSV
         px.update(current_prices(unpriced))
     if source == "auto" and not be.decision_kind(day):
         return build_hold_orders(positions, px), {**meta, "source": "hold"}, pd.DataFrame(columns=["Symbol", "Weight", "Price"])
-    # (Oct 27, 2026) the live sleeve = forward_test's "RS short-term (weekly + Mon–Thu sells)" (sleeves.py): targets from
+    # The live sleeve (sleeves.py; Friday rebalance only since Nov 4, 2026): targets from
     # forward_test.strategy_targets.
     no_buy = {**manual_list("buy"), **earnings_stop_blocked(as_of)}
     led = sleeves.load_ledger()
@@ -1835,6 +1835,11 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
                 results.append((sym, side, remaining, str(prior.id),
                                 f"ALREADY COMPLETED (morning order {prior.id} covers the remainder)"))
                 continue
+            # Same as the evening submit path: cancel a target_sells limit on this name
+            # so a session / 9 AM fill-check SELL is not blocked by that open order.
+            if side == "SELL":
+                _cancel_target_sells_for_orders(
+                    client, pd.DataFrame({"Side": ["SELL"], "Symbol": [sym]}))
             # Fresh broker check right before sending: current holding + any open order
             # for this symbol (fail closed - never risk a second working order).
             held_now, open_now = _symbol_state(client, sym)
@@ -2062,6 +2067,7 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
             print("  Fill recap: " + str(summary.get("Message") or ""))
     except Exception as e:
         print(f"  fill recap not saved (display only): {type(e).__name__}: {e}")
+    _remove_targets_from_results(results, source="fill_check", positions=live_positions)
     _print_header("MORNING LIVE FILL CHECK COMPLETE")
     return results
 

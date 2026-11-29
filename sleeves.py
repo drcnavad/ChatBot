@@ -439,7 +439,7 @@ def half_value(st, prices):
 # ----------------------------------------------------------------------------- the plan
 
 def exit_rank(h):
-    """Half h's Mon-Thu exit / refill rank cap: forward_test config 'exit'[0] (20)."""
+    """Half h's new/replacement buy rank cap: forward_test config 'exit'[0] (20). Held names may stay even if worse than this."""
     try:
         ex = _cfg(h).get("exit")
         if isinstance(ex, (list, tuple)) and ex:
@@ -707,7 +707,7 @@ def plan(day, positions, equity, prices, no_buy=None, no_sell=None, fractional=T
     close = inp["close"]
     for h in HALVES:                                        # a target / refill candidate with no live price: the saved close
         cands = set(half_weights(h, d, inp).pipe(lambda x: x[x > 0]).index)
-        cands |= set(ranking(h, d, inp).index[:exit_rank(h)])   # Mon-Thu refills (rank <= 20) are priced too (Nov 3, 2026)
+        cands |= set(ranking(h, d, inp).index[:exit_rank(h)])   # replacement candidates down to rank 20 are priced too
         try:                                                # tech rebound sleeve candidates need a price too (never breaks the plan)
             if h == HALVES[0] and rebound_config():
                 import forward_test as ft

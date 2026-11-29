@@ -507,8 +507,8 @@ def main(argv=None):
         ap.error("--as-of works with --dry-run only")
     now = pd.Timestamp(a.as_of).tz_localize(be.EASTERN).to_pydatetime() if a.as_of else None
     if not a.dry_run and not be.WINNER.get("earnings_day_stop", True):
-        # Off with the monthly low-volatility rules (Chirag, Oct 15, 2026): no Mon-Thu trading, not in the backtest.
-        # Set backtest_engine.WINNER['earnings_day_stop'] = True to turn it back on. The launchd job stays loaded (no-op).
+        # WINNER['earnings_day_stop'] is False: this job is a no-op (no check, no order). The launchd
+        # agent stays loaded. Set the flag back to True to resume the earnings-day 5% stop (any session).
         print("earnings-day stop is OFF (backtest_engine.WINNER['earnings_day_stop'] = False) - nothing checked, no order sent")
         return 0
     if a.loop:
