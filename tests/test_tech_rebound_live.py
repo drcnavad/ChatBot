@@ -106,22 +106,31 @@ finally:
 check(tw(o_err) == tw(o_off) and i_err["rebound"] == [], "fail safe: a sleeve error -> the normal book, no sleeve", tw(o_err))
 
 # 5) a Mon-Thu run does nothing (not a rebalance day): the sleeve is not evaluated even with the trigger forced on
-raw = sleeves.inputs()                                   # the real calendar: the latest session is not a Friday
-led0 = i_off["ledger"]
+raw = sleeves.inputs()
+mid = next((x for x in reversed(raw["close"].index) if not sleeves.full_day("rs_short", x)), None)
+assert mid is not None, "no Mon-Thu session in the saved data"
+# Ledger day must not be after the session being planned (plan() refuses a newer ledger).
+prev_fri = next((x for x in reversed(raw["close"].index) if x <= mid and sleeves.full_day("rs_short", x)), None)
+assert prev_fri is not None, "no Friday session before the Mon-Thu test day"
+px_mid = {s: float(raw["close"].at[mid, s]) for s in raw["close"].columns if pd.notna(raw["close"].at[mid, s])}
+led0 = copy.deepcopy(i_off["ledger"])
+led0["day"] = prev_fri.date().isoformat()
 held0 = {s: float(q) for s, q in led0["halves"]["rs_short"]["shares"].items()}
 ft.rebound_trigger = lambda i, **k: pd.Series(True, index=i["close"].index)
 try:
-    o_mid, i_mid = sleeves.plan(d, held0, EQ, px, ledger=copy.deepcopy(led0), inp=raw, rebalance=False)
+    o_mid, i_mid = sleeves.plan(mid, held0, EQ, px_mid, ledger=copy.deepcopy(led0), inp=raw, rebalance=False)
 finally:
     ft.rebound_trigger = orig_trigger
-check(not sleeves.half_day("rs_short", d) and not i_mid["traded"]["rs_short"] and i_mid["rebound"] == []
+check(not sleeves.half_day("rs_short", mid) and not i_mid["traded"]["rs_short"] and i_mid["rebound"] == []
       and not (o_mid["Side"].isin(["BUY", "SELL"])).any(),
-      "a Mon-Thu run: no orders and no sleeve even with the trigger forced on", (str(d.date()), i_mid["rebound"]))
+      "a Mon-Thu run: no orders and no sleeve even with the trigger forced on", (str(mid.date()), i_mid["rebound"]))
 if regime_off and sl:                                    # sleeve held midweek: kept as is (listed, not sold, nothing else traded)
     held_sl = {s: float(q) for s, q in i_on["ledger"]["halves"]["rs_short"]["shares"].items()}
     ft.rebound_trigger = lambda i, **k: pd.Series(False, index=i["close"].index)
     try:
-        o_mid2, i_mid2 = sleeves.plan(d, held_sl, EQ, px, ledger=copy.deepcopy(i_on["ledger"]), inp=raw, rebalance=False)
+        led_mid = copy.deepcopy(i_on["ledger"])
+        led_mid["day"] = prev_fri.date().isoformat()
+        o_mid2, i_mid2 = sleeves.plan(mid, held_sl, EQ, px_mid, ledger=led_mid, inp=raw, rebalance=False)
     finally:
         ft.rebound_trigger = orig_trigger
     check(i_mid2["rebound"] == sorted(sl) and not (o_mid2["Side"] == "SELL").any(),
