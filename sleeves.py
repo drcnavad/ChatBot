@@ -238,12 +238,21 @@ def _completed_orders(day):
     return bought, sold
 
 
+
+def _display_inp(inp, led):
+    """Copy of strategy inputs with 'held' taken from `led` (display / preview only; does not mutate the live cache)."""
+    out = dict(inp or inputs())
+    shares = set(((led or {}).get("halves") or {}).get(HALVES[0], {}).get("shares") or {})
+    out["held"] = shares - rebound_prev(led)
+    return out
+
+
 def write_midweek_summary(day, path=None, inp=None, led=None):
     """Write Reports/strategy_midweek_check.csv: last completed decision from the live ledger (and order log), plus a
     labeled preview of the next Friday. Does not rewrite the traded book as a later target list."""
     import backtest_engine as be
     path = path or os.path.join(REPORTS, "strategy_midweek_check.csv")
-    inp = inp or inputs()
+    inp = _display_inp(inp, led)
     d = pd.Timestamp(day).normalize()
     H = HALVES[0]
     close = inp.get("close")
@@ -320,7 +329,7 @@ def write_strategy_picks(day, path=None, inp=None, led=None):
     import backtest_engine as be
     import sector_mapping as sm
     path = path or os.path.join(REPORTS, "strategy_picks.csv")
-    inp = inp or inputs()
+    inp = _display_inp(inp, led)
     d = pd.Timestamp(day).normalize()
     close = inp["close"]
     soon = inp.get("soon")
@@ -447,7 +456,7 @@ def _sector_key(s):
 
 
 def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_picks, invested,
-                  max_rank=20, sector_cap=0.4, max_weight=None, skipped_out=None):
+                  max_rank=20, sector_cap=0.4, max_weight=None, skipped_out=None, quiet=False):
     """Shared membership + sizing for live replace_blocked_new_slots and forward_test.cool_buys.
 
     Keep a held name even if it is stretched or ranked worse than max_rank. Drop an unheld starting pick if it is
@@ -537,9 +546,9 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
             continue
         add(s)
         counts[sec] = counts.get(sec, 0) + 1
-    if skipped and (book or names or held_set):
+    if skipped and (book or names or held_set) and not quiet:
         print(f"  Refill candidates skipped (rank <= {max_rank}, max {cap_n}/sector): " + "; ".join(skipped))
-    if len(book) < n_picks and (book or names or held_set):
+    if len(book) < n_picks and (book or names or held_set) and not quiet:
         print(f"  Only {len(book)} of {n_picks} slots filled with stocks ranked <= {max_rank}; the rest stays in cash")
     if len(book) > n_picks:
         book = sorted(book, key=lambda s: rank_of.get(s, 10 ** 9))[:n_picks]

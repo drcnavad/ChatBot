@@ -1088,7 +1088,7 @@ def cool_buys(w, score, ok, stretched, weekly, held=None, n_picks=10, sector_cap
         invested = float(np.nansum(W[t]))
         book = sleeves.finalize_book(start, prev_held, rank_of, {}, stretched_set, soon_set, priced,
                                      n_picks, invested, max_rank=max_rank, sector_cap=sector_cap,
-                                     max_weight=max_weight)
+                                     max_weight=max_weight, quiet=True)
         row = np.zeros(W.shape[1])
         for s, wt in book.items():
             row[w.columns.get_loc(s)] = wt

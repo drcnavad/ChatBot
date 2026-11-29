@@ -2244,7 +2244,10 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
             except Exception:
                 pass
         live = current_prices(_syms)
-        print(f"  Catch-up in regular hours: sized at current prices ({len(live)} quotes)")
+        if decision is not None and pd.Timestamp(decision).date() == _today_ct().date():
+            print(f"  Regular hours: sized at current prices ({len(live)} quotes)")
+        else:
+            print(f"  Catch-up in regular hours: sized at current prices ({len(live)} quotes)")
     orders, meta, targets = plan_orders(target, equity, positions, min_value=min_value, fractional=True,
                                         decision=decision, live_prices=live)
     if meta.get("kept_outside"):
@@ -2301,13 +2304,14 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
     if defer:
         # Extended hours are over: submit nothing now. Stage the planned orders so the
         # morning fill check sends them as regular-hours fractional limit orders.
-        results = pd.concat([_stage_orders_for_morning(
+        staged = _stage_orders_for_morning(
             orders_to_send, positions, lambda e: record_pending_order(e, meta, PENDING_ORDERS_JSON),
             ("STAGED for regular-hours limit orders now"
              + ("" if decision is not None and pd.Timestamp(decision).date() == _today_ct().date() else " (catch-up)"))
             if session
-            else "STAGED for morning market (past 7 PM CT - not submitted)"),
-            pd.DataFrame(dup_rows, columns=cols)], ignore_index=True)
+            else "STAGED for morning market (past 7 PM CT - not submitted)")
+        extra = pd.DataFrame(dup_rows, columns=cols) if dup_rows else pd.DataFrame(columns=cols)
+        results = staged if extra.empty else pd.concat([staged, extra], ignore_index=True)
     else:
         def _recorder(entry):
             record_pending_order(entry, meta, PENDING_ORDERS_JSON)  # incremental: a crash still leaves these recorded
@@ -2377,10 +2381,12 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
             sleeves.save_ledger(meta["sleeve_ledger"], skipped=(meta.get("sleeves") or {}).get("skipped"))
             sleeves.plan_table(meta["sleeves"]).pipe(db.to_csv, sleeves.PLAN_CSV, index=False)
             try:
-                sleeves.write_strategy_picks(meta["sleeve_ledger"].get("day"), led=meta["sleeve_ledger"],
-                                            inp=(meta.get("sleeves") or {}).get("inp"))
+                day = meta["sleeve_ledger"].get("day")
+                # do not pass the in-process inputs cache: held must come from the ledger just saved
+                sleeves.write_strategy_picks(day, led=meta["sleeve_ledger"])
+                sleeves.write_midweek_summary(day, led=meta["sleeve_ledger"])
             except Exception as e:
-                print(f"  strategy_picks not synced from sleeve: {type(e).__name__}: {e}")
+                print(f"  strategy records not synced from sleeve (display only): {type(e).__name__}: {e}")
             print(f"  Sleeve ledger saved: {os.path.relpath(sleeves.LEDGER_JSON, PROJECT_ROOT)}")
             meta["ledger_saved"] = True
         except Exception as e:
