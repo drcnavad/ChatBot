@@ -67,7 +67,7 @@ def render_heatmap(p):
     if legend:
         st.markdown(
             f'<div style="font:12px/1.3 Inter,system-ui,sans-serif;color:#94a3b8;margin:-6px 0 8px">'
-            f'{legend.lstrip(" · ")}</div>',
+            f'{legend.removeprefix(" · ")}</div>',
             unsafe_allow_html=True,
         )
     if pick:

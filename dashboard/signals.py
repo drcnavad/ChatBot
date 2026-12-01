@@ -28,7 +28,7 @@ def plain_reason(signal, reason, rank=None, score=None):
     if signal == "Hold":
         if rank is not None and pd.notna(rank) and rank <= N_PICKS:
             return f"in top {N_PICKS}, rank {r}"
-        return f"still selected at rank {r} (held through a mid-week check)"
+        return f"still selected at rank {r}"
     if signal == "Sold":
         if reason.startswith("score"):
             return f"score fell below 0 ({sc})"
@@ -44,14 +44,12 @@ def plain_reason(signal, reason, rank=None, score=None):
     return "benchmark / not enough history to rank"
 
 def decision_tag(signal, reason):
-    """Short reason shown in brackets on the dated decision badge, e.g. 'Sold (mid-week exit)'."""
+    """Short reason shown in brackets on the dated decision badge, e.g. 'Sold (outside top 10)'."""
     reason = "" if reason is None or (isinstance(reason, float) and pd.isna(reason)) else str(reason)
     if signal == "Sold":
-        for key, tag in (("mid-week exit", "mid-week exit"), ("outside top", f"outside top {N_PICKS}"), ("score", "score below 0"), ("not eligible", "not eligible")):
+        for key, tag in (("outside top", f"outside top {N_PICKS}"), ("score", "score below 0"), ("not eligible", "not eligible")):
             if key in reason:
                 return tag
-    if signal == "Buy" and reason.startswith("mid-week exit replace in"):
-        return "mid-week exit refill"
     return ""
 
 def signal_board(df):

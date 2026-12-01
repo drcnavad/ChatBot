@@ -24,10 +24,6 @@ except Exception:
 EARNINGS = WINNER.get("earnings_block_days")                         # no new buys with earnings within N days (None = off)
 N_PICKS = WINNER.get("n", 10)                                        # stocks picked
 STRATEGY_NAME = "Live: Short-term relative strength, skip stretched buys"
-# The live QQQ half-cash filter ran until Nov 30, 2026 (removed from Fri Dec 4, Chirag): only older decisions show it.
-REGIME_OFF = "QQQ at or below its 200-day average"
-HALVED = "halved"
-REGIME_LIVE_UNTIL = "2026-12-03"   # the last decision day the live account could be halved by the QQQ filter
 STRETCH = f"{WINNER.get('stretch_max', 0.15):.0%} above its {WINNER.get('stretch_ma', 10)}-day average"
 
 def rules_text():
@@ -55,7 +51,6 @@ SIGNAL_CSV = os.path.join(REPORTS, "signal_analysis.csv")
 EARNINGS_CSV = os.path.join(REPORTS, "earnings_date.csv")
 PICKS_CSV = os.path.join(REPORTS, "strategy_picks.csv")
 CHANGES_CSV = os.path.join(REPORTS, "strategy_changes.csv")
-DECISIONS_CSV = os.path.join(REPORTS, "strategy_decisions.csv")
 BENCH_CSV = os.path.join(REPORTS, "benchmark_prices.csv")
 DRAWINGS_DIR = os.path.join(ROOT, "data", "drawings")   # your chart lines, one JSON per stock
 NEWS_CSV = os.path.join(REPORTS, "news_cleaned_df.csv")
@@ -68,7 +63,7 @@ CT = ZoneInfo("America/Chicago")
 FRESHNESS = {
     "signal_analysis.csv": ("prices, signals, strategy weights", 3),
     "strategy_picks.csv": ("current / provisional portfolio", 3),
-    "strategy_decisions.csv": ("pipeline decision history: rebalances (chart markers; Mon-Thu checks retired Nov 4, 2026)", 3),
+    "strategy_decisions.csv": ("pipeline decision history: Friday rebalances", 3),
     "strategy_midweek_check.csv": ("pipeline summary: last rebalance + next decision (run log)", 3),
     "benchmark_prices.csv": ("SPY / QQQ / sector ETF closes (RS lines)", 3),
     "weighted_sentiment.csv": ("news sentiment scores", 7),

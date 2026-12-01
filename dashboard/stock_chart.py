@@ -228,7 +228,7 @@ def _ledger_mtime(ledger_csv=None):
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def _filled_rows(path, _mtime):
+def _filled_rows(path, ledger_mtime):   # no leading underscore: st.cache_data must hash it
     """Filled live-account orders (Filled_Qty > 0) from Reports/live_trade_ledger.csv. Cached 60 s, keyed on mtime."""
     from dashboard.data import read_report_csv
     need = {"Filled_CT", "Symbol", "Side", "Filled_Qty", "Fill_Price"}
@@ -349,7 +349,7 @@ def build_intraday_chart(ticker, bars, view):
     return fig
 
 @st.cache_data(ttl=3600, max_entries=8, show_spinner=False)
-def _daily_chart(ticker, mtime, _tdata, _ledger_mtime=0.0):
+def _daily_chart(ticker, mtime, _tdata, ledger_mtime=0.0):   # ledger_mtime hashed: a new fill rebuilds
     """(figure, ohlc lists) of the daily chart, built once per stock, signal file, and trade-ledger version
     (the 5 s reruns reuse it; a new fill rebuilds the markers)."""
     from dashboard.data import ohlcv

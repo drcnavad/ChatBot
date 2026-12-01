@@ -1,83 +1,10 @@
-"""Live-strategy history for one ticker (entries / exits / held periods, portfolio slots, relative strength)."""
-import html
+"""One ticker on the price chart: relative-strength comparison lines (stock vs SPY vs its sector ETF) and the daily hover status."""
 
 import numpy as np
 import pandas as pd
 
 from dashboard.data import load_benchmarks
-from dashboard.settings import HALVED, REGIME_LIVE_UNTIL, REGIME_OFF, sector_etf_for, symbol_sector
-from dashboard.signals import plain_reason
-
-EVENT_COLS = ["Kind", "Decision", "Fill", "Price", "Reason", "Rank", "Score", "Weight", "Regime_On"]
-
-def _fallback_reason(kind, row, n=10):
-    """Reason when the decision log is unavailable (derived from the saved rank/score columns)."""
-    if kind == "entry":
-        return f"selected (rank {row.Strategy_Rank:.0f})" if pd.notna(row.Strategy_Rank) else "selected"
-    if pd.isna(row.Strategy_Score):
-        return "not eligible / no data"
-    if row.Strategy_Score <= 0:
-        return f"score {row.Strategy_Score:.1f} <= 0"
-    if pd.notna(row.Strategy_Rank) and row.Strategy_Rank > n:
-        return f"rank {row.Strategy_Rank:.0f} outside top {n}"
-    return "not picked"
-
-def strategy_events(ticker_df, decisions, symbol):
-    """Entries/exits and held periods of the live strategy for one ticker.
-
-    Strategy_Weight on day d is the target decided at d's close (orders go out that day at the decision slot: 2:30 PM CT, or 11:00 AM CT on early-close days), so an entry/exit is the
-    first day the weight turns >0 / back to 0; its marker sits on the following session ("Fill"). Reasons, rank and score come from
-    Reports/strategy_decisions.csv. Returns (events, periods) with periods = [(first held session, last held session)]."""
-    t = ticker_df.sort_values("Date")[["Date", "Close", "Strategy_Weight", "Strategy_Rank", "Strategy_Score", "Regime_On"]]
-    t = t.reset_index(drop=True)
-    empty = pd.DataFrame(columns=EVENT_COLS)
-    if t["Strategy_Weight"].notna().sum() == 0:
-        return empty, []
-    held = (t["Strategy_Weight"].fillna(0) > 0).to_numpy()
-    prev = np.r_[False, held[:-1]]
-    dec = pd.DataFrame()
-    if decisions is not None:
-        dec = decisions[decisions["Symbol"] == symbol].drop_duplicates("Date", keep="last").set_index("Date")
-    rows = []
-    for i in np.flatnonzero(held != prev):
-        if i == 0:  # already held when the data window starts
-            continue
-        kind = "entry" if held[i] else "exit"
-        r = t.iloc[i]
-        has_next = i + 1 < len(t)
-        d = dec.loc[r.Date] if r.Date in dec.index else None
-        rows.append({
-            "Kind": kind, "Decision": r.Date, "Fill": t["Date"].iloc[i + 1] if has_next else pd.NaT,
-            "Price": t["Close"].iloc[i + 1] if has_next else r.Close,
-            "Reason": d["Reason"] if d is not None else _fallback_reason(kind, r),
-            "Rank": d["Rank"] if d is not None and pd.notna(d["Rank"]) else r.Strategy_Rank,
-            "Score": d["Score"] if d is not None and pd.notna(d["Score"]) else r.Strategy_Score,
-            "Weight": r.Strategy_Weight if kind == "entry" else t["Strategy_Weight"].iloc[i - 1],
-            "Regime_On": r.Regime_On,
-        })
-    events = pd.DataFrame(rows, columns=EVENT_COLS) if rows else empty
-    periods, start = [], (t["Date"].iloc[0] if held[0] else None)
-    for e in events.itertuples():
-        if e.Kind == "entry":
-            start = e.Fill if pd.notna(e.Fill) else None
-        elif start is not None:
-            periods.append((start, e.Fill if pd.notna(e.Fill) else t["Date"].iloc[-1]))
-            start = None
-    if start is not None:
-        periods.append((start, t["Date"].iloc[-1]))
-    return events, periods
-
-def event_hover(e):
-    """Hover text for an entry/exit marker on the price chart."""
-    sig = "Buy" if e.Kind == "entry" else "Sold"
-    text = f"<b>{sig}</b>: {html.escape(plain_reason(sig, e.Reason, e.Rank, e.Score))}"
-    text += f"<br>Decided at the close {e.Decision:%a %b %-d} · orders go out that day" + ("" if pd.notna(e.Fill) else " (pending)")
-    bits = ([f"Rank #{e.Rank:.0f}"] if pd.notna(e.Rank) else []) + ([f"Score {e.Score:.1f}"] if pd.notna(e.Score) else [])
-    if bits:
-        text += "<br>" + " · ".join(bits)
-    if e.Regime_On == 0 and pd.Timestamp(e.Decision) <= pd.Timestamp(REGIME_LIVE_UNTIL):   # no QQQ filter from Dec 4, 2026
-        text += f"<br>Market filter OFF that week ({REGIME_OFF}): positions {HALVED}"
-    return text
+from dashboard.settings import sector_etf_for, symbol_sector
 
 RS_COLORS = {"stock": "#1d4ed8", "market": "#64748b", "sector": "#d97706"}   # stock blue, SPY grey, sector ETF orange
 

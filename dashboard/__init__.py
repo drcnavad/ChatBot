@@ -5,7 +5,7 @@
   data.py          cached report loading, live quote
   ai.py            optional AI analysis
   signals.py       plain-language signals, rebalance plan
-  history.py       one stock's live-strategy history
+  history.py       price-chart helpers: relative-strength lines, daily hover status
   page.py          page state (build_page), title bar
   stock_view.py    Stock Analysis tab: stock list, picker, header, detail card
   stock_groups.py  the live RS short-term ranking (manual_trade.py uses _rankings)

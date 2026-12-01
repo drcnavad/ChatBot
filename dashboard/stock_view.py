@@ -95,9 +95,6 @@ def render_stock_section(p, ticker, tdata):
         ("Strength vs sector/SPY", fmt(num(latest.get('RS_Score')), ".1f"), score_tone(num(latest.get('RS_Score')))),
         ("Next earnings", pd.Timestamp(next_ed).strftime("%b %d") if next_ed else "—", INK),
     ]
-    # (Nov 8, 2026) No "Held since / P&L since entry" here any more: it came from strategy_holdings.csv, the pipeline's
-    # legacy low-volatility book (KO, LIN, ROKU ... "held" though the live account never bought them). Real cost and
-    # P/L of live positions: Trading Account tab.
     close = num(latest['Close'])
     ma_stats = [(ma.upper().replace('_', ' '), fmt(num(latest[ma]), ",.2f", "$"),     # green = the close is above it
                  tone(close - num(latest[ma])) if close and num(latest[ma]) else INK) for ma in MA_COLS]

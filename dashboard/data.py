@@ -11,7 +11,7 @@ import db  # noqa: E402  tables live in SQLite (db.py), not CSV files
 import streamlit as st
 
 from dashboard.alpaca_data import refresh_every, refresh_slot  # noqa: F401  (re-exported)
-from dashboard.settings import (APP_FILES, BENCH_CSV, COMPANY_XLSX, CT, DECISIONS_CSV, EARNINGS_CSV, FRESHNESS,
+from dashboard.settings import (APP_FILES, BENCH_CSV, COMPANY_XLSX, CT, EARNINGS_CSV, FRESHNESS,
     NEWS_CSV, REPORTS, SIGNAL_CSV)
 
 try:
@@ -51,10 +51,6 @@ def signals():
 def latest_rows(_df, mtime: float):
     """Most recent row per symbol (the leading underscore stops Streamlit hashing the whole frame)."""
     return _df.sort_values('Date', ascending=False).drop_duplicates(subset='Symbol', keep='first')
-
-def load_decisions():
-    """Reports/strategy_decisions.csv: the engine's log of every weekly / mid-week decision (with reasons)."""
-    return read_report_csv(DECISIONS_CSV, dates=("Date",))
 
 def load_benchmarks():
     b = read_report_csv(BENCH_CSV, dates=("Date",))
