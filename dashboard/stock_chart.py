@@ -6,9 +6,9 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from dashboard.data import last_next_earnings, live_quote, load_decisions
-from dashboard.history import (RS_COLORS, daily_status, event_hover,
-    relative_strength_lines, strategy_events)
+from dashboard.data import last_next_earnings, live_quote
+from dashboard.history import (RS_COLORS, daily_status,
+    relative_strength_lines)
 from dashboard.settings import CT
 from dashboard.style import (BAD, CHART_FONT, EARN_LINE, GOOD, MA_COLORS, MA_COLS, TEAL)
 
@@ -77,7 +77,7 @@ def _with_bar_history(tdata, bars):
     return chart
 
 def build_price_chart(ticker, tdata, bars=None):
-    """Candlesticks + moving averages + buy/sell markers, volume, RSI, MACD and performance panels on one shared,
+    """Candlesticks + moving averages + live buy/sell markers, volume, RSI, MACD and performance panels on one shared,
     zoomable x-axis (range buttons 1M..10Y, unified hover). bars = daily OHLCV (data.ohlcv from bars_daily); missing days are drawn
     from the close alone."""
     chart = _with_bar_history(tdata, bars)
@@ -86,7 +86,6 @@ def build_price_chart(ticker, tdata, bars=None):
     for col in ("Open", "High", "Low", "Close"):
         bars[col] = bars[col].fillna(chart['Close']) if col in bars else chart['Close']
     x_start, x_end = chart.index[0], chart.index[-1]
-    events, _ = strategy_events(tdata, load_decisions(), ticker)
     rs_lines = relative_strength_lines(chart[chart.index >= tdata["Date"].min()], ticker)   # where SPY / sector bars exist too
 
     panels = ["price", "vol", "rsi", "macd"] + (["rs"] if rs_lines else [])
@@ -119,20 +118,23 @@ def build_price_chart(ticker, tdata, bars=None):
         fig.add_trace(go.Scatter(x=chart.index, y=chart[ma], name=name, line=dict(color=color, width=1), mode='lines', opacity=0.4,
                                  hovertemplate=f'<b>{name}</b> $%{{y:.2f}}<extra></extra>'), row=1, col=1)
 
-    # Entry / exit markers on the session after the decision (hollow = decided at the latest close, orders pending)
-    shown = events[events['Fill'].fillna(x_end) >= x_start] if len(events) else events
-    for kind, marker, color, name in (("entry", "triangle-up", GOOD, "Buy (strategy decision)"),
-                                      ("exit", "triangle-down", BAD, "Sold (strategy decision)")):
-        e = shown[shown['Kind'] == kind] if len(shown) else shown
-        if e.empty:
-            continue
-        pending = e['Fill'].isna()
-        fig.add_trace(go.Scatter(
-            x=e['Fill'].fillna(x_end), y=e['Price'], mode='markers', name=name,
-            marker=dict(symbol=[marker + ("-open" if x else "") for x in pending], size=13, color=color,
-                        line=dict(width=1.5, color=color if pending.any() else "#ffffff")),
-            hovertext=[event_hover(x) for x in e.itertuples()], hovertemplate="%{hovertext}<extra></extra>",
-            showlegend=False), row=1, col=1)
+    # Live-account fills (Reports/live_trade_ledger.csv): green triangle-up on a buy, red triangle-down on a
+    # sell; a larger marker is a new buy or a full exit, a smaller one is an add-on or a trim.
+    marks = account_trade_markers(ticker)
+    if len(marks):
+        shown = marks[(marks["Day"] >= x_start) & (marks["Day"] <= x_end + pd.Timedelta(days=1))]
+        for side, symbol, color, name in (("BUY", "triangle-up", GOOD, "Bought"),
+                                          ("SELL", "triangle-down", BAD, "Sold")):
+            e = shown[shown["Side"] == side]
+            if e.empty:
+                continue
+            fig.add_trace(go.Scatter(
+                x=e["Day"], y=e["Price"], mode="markers", name=name,
+                marker=dict(symbol=symbol, size=e["Size"].tolist(), color=color,
+                            line=dict(width=1.2, color="#ffffff")),
+                text=e["Legend"].tolist(),
+                hovertext=e["Hover"].tolist(), hovertemplate="%{hovertext}<extra></extra>",
+                showlegend=False), row=1, col=1)
 
     # Real account (Reports/live_trade_ledger.csv fills): green dashed entry line + green price, red dashed exit line + red price; dashed entry line from the entry date while held, dashed exit
     # line from the sell date after a full exit
@@ -208,19 +210,113 @@ def build_price_chart(ticker, tdata, bars=None):
                        if t.name in legend_traces or (t.name or "").startswith("MA ") else None)
     return fig
 
+_LEDGER = "live_trade_ledger.csv"
+_EPS = 1e-6
+# marker sizes: a new buy / full exit is larger than an add-on / trim
+_SIZE = {"New buy": 15, "Add-on": 10, "Full sell": 16, "Trim": 10}
+
+
+def _ledger_path(ledger_csv=None):
+    import os
+    from dashboard.settings import REPORTS
+    return ledger_csv or os.path.join(REPORTS, _LEDGER)
+
+
+def _ledger_mtime(ledger_csv=None):
+    from dashboard.data import mtime
+    return mtime(_ledger_path(ledger_csv))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _filled_rows(path, _mtime):
+    """Filled live-account orders (Filled_Qty > 0) from Reports/live_trade_ledger.csv. Cached 60 s, keyed on mtime."""
+    from dashboard.data import read_report_csv
+    need = {"Filled_CT", "Symbol", "Side", "Filled_Qty", "Fill_Price"}
+    t = read_report_csv(path)
+    empty = pd.DataFrame(columns=["When", "Day", "Symbol", "Side", "Filled_Qty", "Fill_Price"])
+    if t is None or not need <= set(t.columns):
+        return empty
+    t = t.copy()
+    t["Filled_Qty"] = pd.to_numeric(t["Filled_Qty"], errors="coerce")
+    t["Fill_Price"] = pd.to_numeric(t["Fill_Price"], errors="coerce")
+    t["When"] = pd.to_datetime(t["Filled_CT"], format="mixed", errors="coerce")
+    t = t[(t["Filled_Qty"] > 0) & t["When"].notna() & t["Fill_Price"].notna()]
+    if t.empty:
+        return empty
+    # Filled_CT is Chicago time; if a tz is present, convert to CT then drop it so Day is the session date
+    if getattr(t["When"].dt, "tz", None) is not None:
+        t["When"] = t["When"].dt.tz_convert(CT).dt.tz_localize(None)
+    t["Day"] = t["When"].dt.normalize()
+    t["Symbol"] = t["Symbol"].astype(str).str.upper().str.strip()
+    t["Side"] = t["Side"].astype(str).str.upper().str.strip()
+    return t.sort_values("When")[["When", "Day", "Symbol", "Side", "Filled_Qty", "Fill_Price"]]
+
+
+def _ticker_fills(ticker, ledger_csv=None):
+    path = _ledger_path(ledger_csv)
+    t = _filled_rows(path, _ledger_mtime(ledger_csv))
+    if t.empty:
+        return t
+    return t[t["Symbol"] == str(ticker).upper().strip()]
+
+
+def _shares_txt(q):
+    q = float(q)
+    if abs(q - round(q)) < _EPS:
+        return str(int(round(q)))
+    return f"{q:.4f}".rstrip("0").rstrip(".")
+
+
+def _markers_from_fills(fills):
+    """One row per side per day: VWAP fill, running-position label (New buy / Add-on / Trim / Full sell)."""
+    cols = ["Day", "When", "Side", "Shares", "Price", "Amount", "Label", "Size", "Legend", "Hover"]
+    if fills is None or fills.empty:
+        return pd.DataFrame(columns=cols)
+    rows = []
+    for (day, side), part in fills.groupby(["Day", "Side"], sort=False):
+        sh = float(part["Filled_Qty"].sum())
+        amt = float((part["Filled_Qty"] * part["Fill_Price"]).sum())
+        rows.append({"Day": day, "When": part["When"].min(), "Side": side,
+                     "Shares": sh, "Price": (amt / sh if sh else 0.0), "Amount": amt})
+    ev = pd.DataFrame(rows).sort_values("When")
+    pos, labels = 0.0, []
+    for r in ev.itertuples():
+        if r.Side == "BUY":
+            labels.append("New buy" if pos <= _EPS else "Add-on")
+            pos += r.Shares
+        else:
+            labels.append("Full sell" if r.Shares >= pos - _EPS else "Trim")
+            pos = max(0.0, pos - r.Shares)
+    ev["Label"] = labels
+    ev["Size"] = ev["Label"].map(_SIZE)
+    ev["Legend"] = [f"{'Bought' if s == 'BUY' else 'Sold'} {_shares_txt(sh)} @ ${px:,.2f} · {lab}"
+                    for s, sh, px, lab in zip(ev["Side"], ev["Shares"], ev["Price"], ev["Label"])]
+    ev["Hover"] = [
+        f"<b>{'Bought' if s == 'BUY' else 'Sold'}</b> · {lab}"
+        f"<br>{pd.Timestamp(d):%a %b %-d, %Y}"
+        f"<br>{_shares_txt(sh)} shares @ ${px:,.2f}"
+        f"<br>${amt:,.2f}"
+        for s, sh, px, lab, d, amt in zip(
+            ev["Side"], ev["Shares"], ev["Price"], ev["Label"], ev["Day"], ev["Amount"])
+    ]
+    return ev
+
+
+def account_trade_markers(ticker, ledger_csv=None):
+    """Live-account buy/sell markers for `ticker` from Reports/live_trade_ledger.csv (partial fills count).
+    Same-side fills on the same day are combined (VWAP). Empty when this ticker was never filled."""
+    return _markers_from_fills(_ticker_fills(ticker, ledger_csv))
+
+
 def account_trade_lines(ticker, ledger_csv=None):
     """{'Entry': (date, avg price of the shares still held)} while the account holds `ticker`, else
     {'Exit': (date, price)} of the sell that closed the position; {} when never traded. FIFO over the filled quantities
     of Reports/live_trade_ledger.csv (partial fills of expired / canceled orders count too)."""
-    import os
-    from dashboard.data import read_report_csv
-    from dashboard.settings import REPORTS
-    t = read_report_csv(ledger_csv or os.path.join(REPORTS, "live_trade_ledger.csv"))
-    if t is None or not {"Filled_CT", "Symbol", "Side", "Filled_Qty", "Fill_Price"} <= set(t.columns):
+    t = _ticker_fills(ticker, ledger_csv)
+    if t.empty:
         return {}
-    t = t[(t["Symbol"] == ticker) & (pd.to_numeric(t["Filled_Qty"], errors="coerce") > 0)].dropna(subset=["Filled_CT"])
     lots, last_sell = [], None
-    for r in t.assign(When=pd.to_datetime(t["Filled_CT"], format="mixed")).sort_values("When").itertuples():
+    for r in t.itertuples():
         q = float(r.Filled_Qty)
         if r.Side == "BUY":
             lots.append([r.When, q, float(r.Fill_Price)])
@@ -253,8 +349,9 @@ def build_intraday_chart(ticker, bars, view):
     return fig
 
 @st.cache_data(ttl=3600, max_entries=8, show_spinner=False)
-def _daily_chart(ticker, mtime, _tdata):
-    """(figure, ohlc lists) of the daily chart, built once per stock and data file (the 5 s reruns reuse it)."""
+def _daily_chart(ticker, mtime, _tdata, _ledger_mtime=0.0):
+    """(figure, ohlc lists) of the daily chart, built once per stock, signal file, and trade-ledger version
+    (the 5 s reruns reuse it; a new fill rebuilds the markers)."""
     from dashboard.data import ohlcv
     bars = ohlcv(ticker)
     b = bars[bars.index >= _tdata['Date'].max() - WINDOW]
@@ -288,7 +385,7 @@ def render_stock_chart(ticker, tdata):
             return
         st.caption("Intraday bars are not available right now; showing the daily chart.")
         view = "1Y"
-    fig, ohlc = _daily_chart(ticker, mtime(SIGNAL_CSV), tdata)
+    fig, ohlc = _daily_chart(ticker, mtime(SIGNAL_CSV), tdata, _ledger_mtime())
     fig, ohlc = with_today(ticker, copy.deepcopy(fig), {k: list(v) for k, v in ohlc.items()})
     render_chart(fig, ticker, ohlc, view=view, mode=mode)
 

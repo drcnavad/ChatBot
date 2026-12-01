@@ -128,7 +128,8 @@ function buildIndex() {
   const fd = div._fullData, fl = div._fullLayout; idx = {panels: {}, candle: null};
   if (ohlc) { const m = {}; ohlc.x.forEach((x, i) => m[day(x)] = i); idx.candle = Object.assign({_m: m}, ohlc); }
   fd.forEach(t => {
-    if (t.hoverinfo !== "none" || t.type === "candlestick" || t.name === "Close line") return;   // OHLC comes from args
+    const isTrade = t.name === "Bought" || t.name === "Sold";
+    if ((t.hoverinfo !== "none" && !isTrade) || t.type === "candlestick" || t.name === "Close line") return;   // OHLC comes from args
     const ax = t.yaxis || "y", m = {};
     t.x.forEach((x, i) => m[day(x)] = i); t._m = m;
     (idx.panels[ax] = idx.panels[ax] || []).push(t);
@@ -160,9 +161,17 @@ function show(key) {
     const k = ch >= 0 ? "up" : "dn", dt = new Date(intraday ? key + ":00" : key + "T12:00:00");
     const when = dt.toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric"}) +
       (intraday ? " " + dt.toLocaleTimeString("en-US", {hour: "numeric", minute: "2-digit"}) + " ET" : "");
-    let ma = (idx.panels["y"] || []).map(t => t._m[key] !== undefined && t.y[t._m[key]] != null ?
-      `<span style="color:${t.line.color}">${t.name} ${fmt$(+t.y[t._m[key]])}</span>` : "").filter(Boolean).join(" &nbsp;");
-    idx.lg.y.innerHTML = `<b>${when}</b> &nbsp;O <b class="${k}">${fmt$(o)}</b> H <b class="${k}">${fmt$(h)}</b> L <b class="${k}">${fmt$(l)}</b> C <b class="${k}">${fmt$(cl)}</b> <span class="${k}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)} (${ch >= 0 ? "+" : ""}${(ch / pc * 100).toFixed(2)}%)</span>` + (ma ? "<br>" + ma : "");
+    let ma = (idx.panels["y"] || []).map(t => (t.name === "Bought" || t.name === "Sold") ? "" :
+      (t._m[key] !== undefined && t.y[t._m[key]] != null ?
+      `<span style="color:${t.line.color}">${t.name} ${fmt$(+t.y[t._m[key]])}</span>` : "")).filter(Boolean).join(" &nbsp;");
+    let trades = (idx.panels["y"] || []).map(t => {
+      if (t.name !== "Bought" && t.name !== "Sold") return "";
+      const j = t._m[key]; if (j === undefined) return "";
+      const txt = (t.text && t.text[j]) || (t.hovertext && t.hovertext[j]); if (!txt) return "";
+      const col = (t.marker && t.marker.color) || (t.name === "Bought" ? "#15803d" : "#b91c1c");
+      return `<span style="color:${col}">${txt}</span>`;
+    }).filter(Boolean).join(" &nbsp;");
+    idx.lg.y.innerHTML = `<b>${when}</b> &nbsp;O <b class="${k}">${fmt$(o)}</b> H <b class="${k}">${fmt$(h)}</b> L <b class="${k}">${fmt$(l)}</b> C <b class="${k}">${fmt$(cl)}</b> <span class="${k}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)} (${ch >= 0 ? "+" : ""}${(ch / pc * 100).toFixed(2)}%)</span>` + (ma ? "<br>" + ma : "") + (trades ? "<br>" + trades : "");
   }
   Object.entries(idx.panels).forEach(([ax, ts]) => {
     if (ax === "y") return;
@@ -207,6 +216,9 @@ function crosshair(ev) {
   show(nearest(+new Date(fl.xaxis.p2c(px - fl.xaxis._offset))));
 }
 div.addEventListener("mousemove", crosshair);
+function touchHair(ev) { const t = ev.touches && ev.touches[0]; if (t) crosshair(t); }
+div.addEventListener("touchstart", touchHair, {passive: true});
+div.addEventListener("touchmove", touchHair, {passive: true});
 div.addEventListener("mouseleave", () => { ["chh", "chv", "chy"].forEach(i => document.getElementById(i).style.display = "none"); if (idx) show(idx.days[idx.days.length - 1]); });
 // Range buttons: the last N months, filling the width (data to the right edge but for a small margin)
 const INTRA = ["1D", "5D"];

@@ -1,0 +1,158 @@
+"""Live buy/sell markers on the Stock Analysis price chart. No orders, no launchd.
+Run: python tests/test_live_trade_markers.py"""
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(ROOT)
+
+import pandas as pd
+
+FAIL = []
+
+
+def check(name, ok, info=""):
+    print(("PASS " if ok else "FAIL ") + name + (f"  ({info})" if info and not ok else ""))
+    if not ok:
+        FAIL.append(name)
+
+
+from dashboard.stock_chart import (  # noqa: E402
+    _SIZE, _markers_from_fills, account_trade_lines, account_trade_markers, build_price_chart,
+)
+
+
+def _fills(*rows):
+    """rows: (when, side, qty, price)."""
+    recs = []
+    for when, side, qty, price in rows:
+        w = pd.Timestamp(when)
+        recs.append({"When": w, "Day": w.normalize(), "Symbol": "TEST",
+                     "Side": side, "Filled_Qty": qty, "Fill_Price": price})
+    return pd.DataFrame(recs)
+
+
+# new buy, add-on, trim, full exit; two same-day buys are combined first
+f = _fills(
+    ("2026-10-01 10:00", "BUY", 10, 100.0),
+    ("2026-10-08 10:00", "BUY", 5, 110.0),
+    ("2026-10-15 10:00", "SELL", 6, 120.0),
+    ("2026-10-22 10:00", "SELL", 9, 130.0),
+)
+m = _markers_from_fills(f)
+check("four events stay four markers", len(m) == 4, len(m))
+check("labels are New buy, Add-on, Trim, Full sell",
+      m["Label"].tolist() == ["New buy", "Add-on", "Trim", "Full sell"], m["Label"].tolist())
+check("full exit is larger than a trim",
+      float(m.loc[m.Label == "Full sell", "Size"].iloc[0]) > float(m.loc[m.Label == "Trim", "Size"].iloc[0]))
+check("new buy is larger than an add-on",
+      float(m.loc[m.Label == "New buy", "Size"].iloc[0]) > float(m.loc[m.Label == "Add-on", "Size"].iloc[0]))
+check("sizes match the published map", m["Size"].tolist() == [_SIZE[x] for x in m["Label"]])
+
+# same-day same-side fills combine at VWAP (10 @ 100 + 10 @ 120 = 20 @ 110)
+f = _fills(
+    ("2026-10-01 10:00", "BUY", 10, 100.0),
+    ("2026-10-01 11:00", "BUY", 10, 120.0),
+    ("2026-10-08 10:00", "SELL", 20, 130.0),
+)
+m = _markers_from_fills(f)
+check("same-day buys collapse to one marker", len(m) == 2 and (m.Side == "BUY").sum() == 1, len(m))
+buy = m[m.Side == "BUY"].iloc[0]
+check("combined buy is VWAP $110 on 20 shares",
+      abs(buy.Price - 110.0) < 1e-9 and abs(buy.Shares - 20) < 1e-9 and abs(buy.Amount - 2200) < 1e-9,
+      (buy.Price, buy.Shares, buy.Amount))
+check("combined buy then full sell", m["Label"].tolist() == ["New buy", "Full sell"], m["Label"].tolist())
+
+# same-day buy then sell keeps order (new buy, then trim) so the sell is not treated as a close
+f = _fills(
+    ("2026-10-15 10:00", "BUY", 150, 200.0),
+    ("2026-10-15 11:00", "SELL", 90, 198.0),
+)
+m = _markers_from_fills(f)
+check("same-day buy and sell stay two markers", len(m) == 2, len(m))
+check("same-day sell after a buy is a trim", m["Label"].tolist() == ["New buy", "Trim"], m["Label"].tolist())
+
+# hover has the date, side, shares, price, dollar amount, and Trim/Full sell
+hover = m[m.Side == "SELL"].iloc[0].Hover
+check("sell hover names Trim and the fill details",
+      "Trim" in hover and "Sold" in hover and "90 shares" in hover and "$198.00" in hover and "$17,820.00" in hover,
+      hover)
+check("buy legend is a short one-line read-out",
+      "Bought 150 @ $200.00 · New buy" in m[m.Side == "BUY"].iloc[0].Legend)
+
+# empty input
+check("no fills yields an empty frame, not an error", _markers_from_fills(pd.DataFrame()).empty)
+
+# fixture CSV through the public helpers (path is outside the repo, so db.py leaves it as a file)
+with tempfile.TemporaryDirectory(prefix="sa_markers_") as d:
+    path = os.path.join(d, "live_trade_ledger.csv")
+    pd.DataFrame({
+        "Filled_CT": ["2026-10-01 10:00:00", "2026-10-08 10:00:00"],
+        "Symbol": ["ABC", "ABC"],
+        "Side": ["BUY", "SELL"],
+        "Filled_Qty": [8, 8],
+        "Fill_Price": [50.0, 55.0],
+        "Status": ["filled", "filled"],
+    }).to_csv(path, index=False)
+    marks = account_trade_markers("ABC", ledger_csv=path)
+    lines = account_trade_lines("ABC", ledger_csv=path)
+    check("fixture buy then full sell through account_trade_markers",
+          list(marks["Label"]) == ["New buy", "Full sell"], list(marks["Label"]))
+    check("account_trade_lines after a full exit is the exit price",
+          "Exit" in lines and lines["Exit"][1] == 55.0, lines)
+    check("other ticker is empty", account_trade_markers("XYZ", ledger_csv=path).empty)
+
+
+# Real ledger / chart render (read-only). Skip cleanly when the table is missing (e.g. a bare checkout).
+from dashboard.data import ohlcv, signals  # noqa: E402
+from dashboard.settings import REPORTS  # noqa: E402
+import db  # noqa: E402
+
+ledger = os.path.join(REPORTS, "live_trade_ledger.csv")
+if db.exists(ledger):
+    held, sold = "COST", "LH"
+    hm = account_trade_markers(held)
+    sm_ = account_trade_markers(sold)
+    check(f"{held} has a live buy marker", (hm["Side"] == "BUY").any() if len(hm) else False, len(hm))
+    check(f"{sold} has a trim and a full sell",
+          set(sm_["Label"]) >= {"Trim", "Full sell"} if len(sm_) else False, list(sm_["Label"]) if len(sm_) else "empty")
+    sig = signals()
+    for sym, marks in ((held, hm), (sold, sm_)):
+        tdata = sig[sig.Symbol == sym]
+        if tdata.empty:
+            check(f"{sym}: signal rows present", False)
+            continue
+        fig = build_price_chart(sym, tdata, ohlcv(sym))
+        names = [t.name for t in fig.data]
+        buys = sum(1 for t in fig.data if t.name == "Bought")
+        sells = sum(1 for t in fig.data if t.name == "Sold")
+        expect_buy, expect_sell = (marks["Side"] == "BUY").any(), (marks["Side"] == "SELL").any()
+        check(f"{sym}: no strategy-decision triangles",
+              "Buy (strategy decision)" not in names and "Sold (strategy decision)" not in names, names)
+        check(f"{sym}: Bought/Sold traces match the ledger",
+              (buys == (1 if expect_buy else 0)) and (sells == (1 if expect_sell else 0)),
+              (buys, sells, expect_buy, expect_sell, len(fig.data)))
+        check(f"{sym}: zoom lock stays off (dragmode False)",
+              fig.layout.dragmode is False, fig.layout.dragmode)
+        if expect_buy:
+            t = next(t for t in fig.data if t.name == "Bought")
+            check(f"{sym}: buy markers are green triangle-up",
+                  t.marker.symbol == "triangle-up", t.marker.symbol)
+        if expect_sell:
+            t = next(t for t in fig.data if t.name == "Sold")
+            sizes = list(t.marker.size) if t.marker.size is not None else []
+            check(f"{sym}: sell markers are red triangle-down",
+                  t.marker.symbol == "triangle-down", t.marker.symbol)
+            if "Trim" in set(marks["Label"]) and "Full sell" in set(marks["Label"]):
+                check(f"{sym}: full-sell marker is larger than a trim",
+                      max(sizes) > min(sizes), sizes)
+else:
+    print("skip real-ledger chart render (live_trade_ledger.csv not present)")
+
+
+if FAIL:
+    print(f"\n{len(FAIL)} failed: {FAIL}")
+    sys.exit(1)
+print("\nall checks passed")
