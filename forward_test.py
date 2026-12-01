@@ -702,7 +702,7 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     sect = pd.Series({x: be.sector_mapping.symbol_sector.get(x) for x in cols})
     y1 = be.window_returns(c[[x for x in cols if x in be.sector_mapping.tradable_symbols]], pd.DateOffset(years=1))
     top2 = y1.T.groupby(sect).mean().T.rank(axis=1, ascending=False, method="first").le(2)      # Date x sector
-    hot2 = top2.reindex(columns=sect.to_numpy()).fillna(False).set_axis(cols, axis=1).astype(bool)
+    hot2 = top2.reindex(columns=sect.to_numpy(), fill_value=False).set_axis(cols, axis=1).astype(bool)
     ma20 = c / c.rolling(20).mean()
     stretched = ma20.gt(1.08)                   # Nov 4: close more than 8% over its 20-day average (the comparison lines)
     stretched_live = ma20.gt(1.15)              # live (LIVE_COOL) from Nov 4, 2026 (Chirag t285s1180): more than 15%
