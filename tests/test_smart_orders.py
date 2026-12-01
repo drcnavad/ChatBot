@@ -16,7 +16,7 @@ import types
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-os.environ.setdefault("STOCK_ANALYSIS_RUN_LOG", os.path.join(tempfile.mkdtemp(), "run_log.csv"))  # never the real run log
+import isolate  # noqa: E402,F401  first: every Reports/ file a test writes goes to temp paths
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path[:0] = [ROOT, HERE]
@@ -242,6 +242,22 @@ NOW[0] = datetime(2026, 10, 5, 9, 0, tzinfo=CT)
 res = run(b, p)
 check("Mon 9 AM: only the unfilled 3 sent once", [x.qty for x in b.submitted[2:]] == [3] and not db.exists(p),
       [x.qty for x in b.submitted])
+
+# replacement partly filled at the second wait -> left working; Mon 9 AM buys exactly the unfilled rest
+NOW[0] = datetime(2026, 10, 2, 14, 45, tzinfo=CT)
+Q.quotes["PWK"] = [GOOD]
+b = Broker(behave={"PWK": [("part", 1), ("part", 1)]})
+p = pending([{"symbol": "PWK", "side": "BUY", "qty": 4}])
+run(b, p)
+row = left(p)
+check("replacement 1 of 3 filled: the pending row is that order's full 3 (its fills are counted against it)",
+      len(b.submitted) == 2 and len(row) == 1 and row[0]["order_id"] == "o2" and row[0]["qty"] == 3, row)
+b.orders["o2"].status = "expired"                                          # 1 of 3 filled when it expired
+b.behave["PWK"] = ["fill"]
+NOW[0] = datetime(2026, 10, 5, 9, 0, tzinfo=CT)
+run(b, p)
+check("Mon 9 AM: the unfilled 2 sent once -> 4 bought in all (was 3: the carried rest was counted twice)",
+      [x.qty for x in b.submitted[2:]] == [2] and b.positions["PWK"] == 4, ([x.qty for x in b.submitted], b.positions))
 
 # cancel not confirmed -> no replacement (never two working orders)
 NOW[0] = datetime(2026, 10, 2, 14, 45, tzinfo=CT)

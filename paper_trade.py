@@ -512,9 +512,9 @@ def build_hold_orders(positions, prices=None):
     return pd.DataFrame(rows, columns=ORDER_COLUMNS)
 
 def latest_ranking(as_of, signal_csv=SIGNAL_CSV):
-    """The ranking of session `as_of` from signal_analysis.csv: Symbol, Rank, Score, Provisional_Weight, Close, Regime_On,
-    Midweek_Check - only stocks with a rank and a score above WINNER['min_score'] (default 0), best first. Empty if none."""
-    cols = ["Date", "Symbol", "Strategy_Rank", "Strategy_Score", "Provisional_Weight", "Close", "Regime_On", "Midweek_Check"]
+    """The ranking of session `as_of` from signal_analysis.csv: Symbol, Rank, Score, Provisional_Weight, Close, Regime_On -
+    only stocks with a rank and a score above WINNER['min_score'] (default 0), best first. Empty if none."""
+    cols = ["Date", "Symbol", "Strategy_Rank", "Strategy_Score", "Provisional_Weight", "Close", "Regime_On"]
     df = db.read_csv(signal_csv, usecols=lambda c: c in cols)
     day = df[df["Date"].astype(str).str[:10] == str(as_of)[:10]].copy()
     try:
@@ -524,7 +524,7 @@ def latest_ranking(as_of, signal_csv=SIGNAL_CSV):
         min_score = 0.0
     day = day[day["Strategy_Rank"].notna() & (pd.to_numeric(day["Strategy_Score"], errors="coerce") > min_score)]
     day = day.rename(columns={"Strategy_Rank": "Rank", "Strategy_Score": "Score"}).sort_values("Rank", kind="stable")
-    for c in ("Provisional_Weight", "Regime_On", "Midweek_Check"):
+    for c in ("Provisional_Weight", "Regime_On"):
         if c not in day.columns:
             day[c] = 0
     return day.reset_index(drop=True)
@@ -1568,9 +1568,11 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
         return ((raw.value if hasattr(raw, "value") else str(raw)).lower(), _safe_number(x.filled_qty),
                 _safe_number(getattr(x, "filled_avg_price", None)))
 
-    def _carry(p, rest, order_id, why, filled_so_far=0.0):
+    def _carry(p, rest, order_id, why):
         """A new pending row for the unfilled rest of limit order p, for the next business day's 9 AM CT check.
         order_id = the order still working (that check reads its fills first) or None (nothing working: sent fresh).
+        A row tied to a working order must carry that order's FULL quantity: the 9 AM check counts the order's
+        cumulative filled_qty against it, so a partly filled order is completed exactly once.
         """
         o = p["row"]
         day = _next_9am(o, pend)
@@ -1607,9 +1609,9 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
                     if cur[1] >= p["qty"] - 1e-9:
                         continue                                   # filled
                 if cur is None or not first:
-                    filled0 = cur[1] if cur is not None else 0.0
-                    _carry(p, p["qty"] if cur is None else max(p["qty"] - filled0, 0), p["id"],
-                           "limit not filled yet", filled_so_far=filled0)
+                    filled0 = cur[1] if cur is not None else 0.0   # full qty: the 9 AM check subtracts all its fills
+                    _carry(p, p["qty"], p["id"], "limit not filled yet"
+                           + (f", {filled0:g} of {p['qty']:g} filled so far" if filled0 else ""))
                     continue
                 try:
                     client.cancel_order_by_id(p["id"])
@@ -1617,8 +1619,7 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
                     pass
                 cur = _read(p["id"]) if _wait_terminal(client, p["id"]) else None
                 if cur is None:                                    # cancel not confirmed: never a second order
-                    _carry(p, p["qty"], p["id"], "limit not filled yet, cancel not confirmed",
-                           filled_so_far=0.0)
+                    _carry(p, p["qty"], p["id"], "limit not filled yet, cancel not confirmed")
                     continue
                 px[p["i"]] = _price_cols(p["q"], side, cur[2], cur[1])
                 rest = p["qty"] - cur[1] if p["exit"] else _floor2(p["qty"] - cur[1])
@@ -1629,8 +1630,7 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
                 if not why and side == "BUY" and q["limit"] > p["q"]["limit"] * (1 + CASH_CUSHION):
                     why = f"price ran up over {CASH_CUSHION:.0%} since the first limit"
                 if why:
-                    _carry(p, rest, None, f"first limit filled {cur[1]:g} of {p['qty']:g}; {why}",
-                           filled_so_far=cur[1])
+                    _carry(p, rest, None, f"first limit filled {cur[1]:g} of {p['qty']:g}; {why}")
                     continue
                 cid = p["cid"][:46] + "-c"
                 req = LimitOrderRequest(symbol=p["sym"], qty=rest, limit_price=q["limit"], time_in_force=TimeInForce.DAY,
@@ -1638,8 +1638,7 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
                 try:
                     m = client.submit_order(req)
                 except Exception as e:
-                    _carry(p, rest, None, f"replacement not accepted: {str(e)[:80]}",
-                           filled_so_far=cur[1])
+                    _carry(p, rest, None, f"replacement not accepted: {str(e)[:80]}")
                     continue
                 i = len(results)
                 px[i] = _price_cols(q, side)
