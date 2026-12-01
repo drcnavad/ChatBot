@@ -90,6 +90,10 @@ check("leaderboard CSS scrolls sideways and pins/truncates the name column on a 
       fd.BOARD_CSS[fd.BOARD_CSS.find(".wrap"):fd.BOARD_CSS.find(".wrap")+200])
 check("leaderboard sort uses data-v / strips $ so Total $ sorts numerically",
       "dataset.v" in fd.SORT_JS and "replace(/[^0-9.]/g,'')" in fd.SORT_JS)
+check("strategy name uses a fixed tooltip (not a CSS hover clipped by overflow-x)",
+      'id=\'sa-tip\'' in fd.SORT_JS and "position:fixed" in fd.BOARD_CSS
+      and "mouseenter" in fd.SORT_JS and "stopPropagation" in fd.SORT_JS
+      and "td:hover .pd-t" not in fd.BOARD_CSS and "display:none" in fd.BOARD_CSS)
 check("_fmt_cell keeps a numeric data-v on Total $",
       'data-v="-1234.0"' in fd._fmt_cell("Total $", -1234, ["Total $"], [])
       and "-$1,234" in fd._fmt_cell("Total $", -1234, ["Total $"], []))
