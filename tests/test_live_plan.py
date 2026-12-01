@@ -1,6 +1,5 @@
-"""Live plan without the tech rebound sleeve (removed Nov 30, 2026, Chirag: "remove that half buy sleeve"): the live
-book is the top 10 at equal weight, halved while QQQ is below its 200-day average (~4.95% each, ~49.5%) and ~9.9% each
-(~99%) when the regime is on. An old ledger that still carries a "rebound" list is ignored. Mon-Thu runs do nothing,
+"""Live plan (Nov 30, 2026): the live book is the top 10 at equal weight, halved while QQQ is below its 200-day average
+(~4.95% each, ~49.5%) and ~9.9% each (~99%) when the regime is on. An extra key in an older ledger is ignored. Mon-Thu runs do nothing,
 the early-close decision time and decision-bar sizing are unchanged. No broker calls; temp ledger."""
 import copy
 import os
@@ -24,12 +23,9 @@ def check(ok, what, got=""):
     if not ok:
         FAIL.append(what)
 
-check("tech_rebound" not in be.WINNER and not hasattr(be, "TECH_REBOUND"), "live rules have no tech rebound sleeve")
-check(not any(hasattr(sleeves, x) for x in ("rebound_targets", "rebound_config", "rebound_prev", "REBOUND_KEY")),
-      "sleeves.py has no sleeve code left")
 check(be.WINNER.get("sleeves") == {"rs_short": 1.0} and sleeves.HALVES == ("rs_short",), "one rs_short book")
 live = next(c for c in ft.STRATEGIES if c["name"] == ft.LIVE_COOL)
-check(not live.get("rebound") and not live.get("weekday"), "the paper line that mirrors live has no sleeve, Fridays")
+check(all(live.get(k) == v for k, v in ft.LIVE_CFG.items()), "the paper line that mirrors live = LIVE_CFG")
 
 inp = sleeves.inputs()
 d, inp = sleeves.rebalance_inputs(None, inp)
@@ -55,16 +51,16 @@ check(len(w_off) == 10 and 0.48 <= sum(w_off.values()) <= 0.50 and max(w_off.val
       "regime off: 10 names, ~49.5% invested", (len(w_off), sum(w_off.values())))
 check(len(w_on) == 10 and 0.97 <= sum(w_on.values()) <= 0.99 + 1e-6 and max(w_on.values()) <= 0.0991,
       "regime on: 10 names, ~99% invested (buys back to full)", (len(w_on), sum(w_on.values())))
-check("rebound" not in i_off and "rebound" not in i_off["ledger"], "plan info / new ledger carry no sleeve list")
+check(set(i_off["ledger"]) == {"version", "day", "cash_at", "halves"}, "new ledger keys", sorted(i_off["ledger"]))
 
-# an old ledger with a "rebound" list (written Nov 27, 2026) is ignored
+# an extra key in an older ledger is ignored (and dropped on the next save)
 led = copy.deepcopy(i_off["ledger"])
 led["day"] = (d - pd.Timedelta(days=7)).date().isoformat()
 held = {s: float(q) for s, q in led["halves"]["rs_short"]["shares"].items()}
 o_a, i_a = sleeves.plan(d, held, EQ, px, ledger=copy.deepcopy(led), inp=with_regime(False), rebalance=True)
-o_b, i_b = sleeves.plan(d, held, EQ, px, ledger={**copy.deepcopy(led), "rebound": sorted(held)[:2]},
+o_b, i_b = sleeves.plan(d, held, EQ, px, ledger={**copy.deepcopy(led), "old_list": sorted(held)[:2]},
                         inp=with_regime(False), rebalance=True)
-check(tw(o_a) == tw(o_b) and "rebound" not in i_b["ledger"], "an old ledger's 'rebound' list changes nothing", (tw(o_a), tw(o_b)))
+check(tw(o_a) == tw(o_b) and "old_list" not in i_b["ledger"], "an extra old ledger key changes nothing", (tw(o_a), tw(o_b)))
 
 # a Mon-Thu run does nothing (not a rebalance day)
 raw = sleeves.inputs()
@@ -93,5 +89,5 @@ def _tgt(o):
     return {r.Symbol: (round(float(r.Target_Shares), 4), round(float(r.Price), 4)) for r in m.itertuples()}
 check(_tgt(o_off) == _tgt(o_hi), "plan() sizes shares at the decision-bar close, ignoring a 10% higher live quote")
 
-print("LIVE PLAN (NO SLEEVE) OK" if not FAIL else f"FAILURES ({len(FAIL)}): {FAIL}")
+print("LIVE PLAN OK" if not FAIL else f"FAILURES ({len(FAIL)}): {FAIL}")
 sys.exit(1 if FAIL else 0)
