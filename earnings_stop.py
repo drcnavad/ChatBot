@@ -309,6 +309,10 @@ def _sell(c, q, session, now, state, pending_path):
                         if not ts.is_target_cid(getattr(o, "client_order_id", "") or "")]
         except Exception:
             pass
+        if held_now is None:            # the re-read after the target-sell cancel failed: fail closed, retry next check
+            _once(state, f"read|{key}", today, "failed", "no", f"{s} fell 5% below its previous close on its earnings day but "
+                  "the position could not be read, so nothing was sent (fails closed). Next check in 30 seconds.")
+            return "at trigger - position unreadable, not sent"
         if open_now:
             _once(state, f"open|{key}", today, "warning", "no", f"{s} fell 5% below its previous close on its earnings day "
                   "but already has an open order, so the stop waits (it never stacks a second order).")

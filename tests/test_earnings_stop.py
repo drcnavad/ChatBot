@@ -254,6 +254,21 @@ for name, kw, ckw, msg in cases:
     run(REG + timedelta(seconds=30))
     check(f"{name}: nothing sent" + (", logged once" if msg else ""), c.sent == [] and
           (msg is None or sum(msg in x["message"] for x in runlog()[n0:]) == 1), runlog()[n0:])
+class FlakyClient(Client):
+    """Open-order reads work once (the first position read), then fail: the re-read after the target-sell cancel."""
+    def get_orders(self, req):
+        if getattr(req.status, "value", req.status) == "open":
+            self.n_open = getattr(self, "n_open", 0) + 1
+            if self.n_open > 1:
+                raise RuntimeError("broker down")
+        return super().get_orders(req)
+c = FlakyClient({"XYZ": 10.4})
+setup(client=c, quote=(bid, bid + 0.04))
+n0 = len(runlog())
+run(REG)
+check("the position re-read after the target-sell cancel fails: nothing sent, logged once (no crash)",
+      c.sent == [] and sum("could not be read" in x["message"] for x in runlog()[n0:]) == 1
+      and "unreadable" in db.read_csv(es.STATUS_CSV).Status[0], runlog()[n0:])
 c = Client({"XYZ": 10.4})
 setup(client=c, quote=(bid, bid + 0.04))
 open(run_all.TRADE_LOCK, "w").write(json.dumps({"pid": os.getpid(), "at": datetime.now(run_all.CT).isoformat()}))
