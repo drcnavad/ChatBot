@@ -515,7 +515,7 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
             continue
         add(s)
         counts[sec] = counts.get(sec, 0) + 1
-    for s in held_set:
+    for s in sorted(held_set, key=lambda x: (rank_of.get(x, 10 ** 9), x)):   # not set order: hash-seed independent
         if s in seen:
             continue
         if s in priced or s in start:
@@ -544,7 +544,7 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
     if len(book) < n_picks and (book or names or held_set) and not quiet:
         print(f"  Only {len(book)} of {n_picks} slots filled with stocks ranked <= {max_rank}; the rest stays in cash")
     if len(book) > n_picks:
-        book = sorted(book, key=lambda s: rank_of.get(s, 10 ** 9))[:n_picks]
+        book = sorted(book, key=lambda s: (rank_of.get(s, 10 ** 9), s))[:n_picks]   # unranked ties: by name
     if not book:
         return {}
     slot = min(float(invested) / len(book), max_w)
