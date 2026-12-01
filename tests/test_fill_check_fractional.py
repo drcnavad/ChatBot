@@ -14,7 +14,7 @@ import json
 import os
 import sys
 import tempfile
-os.environ.setdefault("STOCK_ANALYSIS_RUN_LOG", os.path.join(tempfile.gettempdir(), "sa_test_run_log.csv"))  # never the real run log
+import isolate  # noqa: E402,F401  first: every Reports/ file a test writes goes to temp paths
 import types
 from enum import Enum
 

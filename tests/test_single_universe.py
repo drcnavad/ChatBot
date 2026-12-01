@@ -20,7 +20,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
-os.environ.setdefault("STOCK_ANALYSIS_RUN_LOG", "/tmp/sa_test_run_log.csv")
+import isolate  # noqa: E402,F401  first: every Reports/ file a test writes goes to temp paths
 
 import sector_mapping as sm  # noqa: E402
 
