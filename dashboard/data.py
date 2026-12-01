@@ -128,9 +128,50 @@ def _bars(mtime_key: float):
     return b
 
 def ohlcv(symbol):
-    """Display only (the stock chart): one stock's daily Open/High/Low/Close/Volume by Date."""
+    """Daily OHLCV from bars_daily (Alpaca Adjustment.ALL: splits and dividends). Used by tests and as a
+    fallback; the stock chart calls ohlcv_raw so fill markers line up with traded prices."""
     b = _bars(db.bars_mtime())
     return b[b["Symbol"] == symbol].set_index("Date").sort_index()[OHLCV]
+
+
+def ohlcv_raw(symbol):
+    """Display only (stock chart): unadjusted daily OHLCV (Alpaca Adjustment.RAW) so live fills sit on the
+    price line. bars_daily / live ranking stay on Adjustment.ALL and are not written. Falls back to
+    ohlcv() if live data is off or the fetch fails. Cached one hour, keyed on the CT calendar day."""
+    day = datetime.now(tz=CT).strftime("%Y-%m-%d")
+    return _ohlcv_raw(symbol, day, db.bars_mtime())
+
+
+@st.cache_data(ttl=3600, max_entries=64, show_spinner=False)
+def _ohlcv_raw(symbol, _day, _mtime):
+    fallback = ohlcv(symbol)
+    if _live_off() or not symbol:
+        return fallback
+    try:
+        from alpaca.data.enums import Adjustment
+        from alpaca.data.requests import StockBarsRequest
+        from alpaca.data.timeframe import TimeFrame
+        from dashboard.alpaca_data import client, sip_then_iex
+        start = (pd.Timestamp.now(tz=NY).normalize() - pd.Timedelta(days=3700)).to_pydatetime()
+        data, _ = sip_then_iex(lambda f: client().get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=symbol, timeframe=TimeFrame.Day, start=start,
+            adjustment=Adjustment.RAW, feed=f)))
+        df = getattr(data, "df", None)
+        if df is None or not len(df):
+            return fallback
+        out = df.reset_index()
+        tcol = "timestamp" if "timestamp" in out.columns else "Date"
+        ts = pd.to_datetime(out[tcol], utc=True)
+        out.index = ts.dt.tz_convert(NY).dt.tz_localize(None).dt.normalize().rename(None)
+        rename = {c: c.capitalize() for c in ("open", "high", "low", "close", "volume") if c in out.columns}
+        out = out.rename(columns=rename)
+        if not set(OHLCV) <= set(out.columns):
+            return fallback
+        out = out[OHLCV].astype(float)
+        return out[~out.index.duplicated(keep="last")].sort_index()
+    except Exception:
+        return fallback
+
 
 # ---- live (Alpaca) ----
 

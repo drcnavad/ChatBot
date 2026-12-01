@@ -56,28 +56,31 @@ def _style(fig, height, x_range, lo, hi, tickformat, rangebreaks):
     fig.update_yaxes(title_text="Volume", tickformat="~s", nticks=3, showgrid=False, row=2, col=1)
 
 def _with_bar_history(tdata, bars):
-    """The signal rows (from Aug 2024) plus every older cached daily bar, with MAs / RSI / MACD worked out from the
-    bars' closes where the signal file has none (same formulas: simple MAs, Wilder RSI 14, MACD 12/26/9)."""
+    """The signal rows (from Aug 2024) plus every older cached daily bar. The close and MAs / RSI / MACD come from
+    `bars` when provided (raw traded prices on the dashboard), else the signal file (same formulas: simple MAs, Wilder RSI 14, MACD 12/26/9)."""
     chart = tdata.sort_values('Date').drop_duplicates('Date').set_index('Date')
     if bars is None or bars.empty or "Close" not in bars:
         return chart
     chart = chart.reindex(bars.index.union(chart.index))
-    close = chart['Close'].fillna(bars['Close'].reindex(chart.index)).astype(float)
+    # Prefer the OHLCV passed in (raw traded prices on the dashboard) over signal_analysis closes,
+    # which come from bars_daily (Alpaca Adjustment.ALL, dividend-adjusted). MAs / RSI / MACD are
+    # recomputed from that same close so they sit on the line (same formulas: simple MAs, Wilder RSI 14, MACD 12/26/9).
+    close = bars['Close'].reindex(chart.index).fillna(chart['Close']).astype(float)
     chart['Close'] = close
     for n in (10, 30, 50, 100, 200):
-        chart[f'ma_{n}'] = chart[f'ma_{n}'].fillna(close.rolling(n).mean())
+        chart[f'ma_{n}'] = close.rolling(n).mean()
     d = close.diff()
     gain, loss = d.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean(), (-d.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
-    chart['RSI'] = chart['RSI'].fillna(100 - 100 / (1 + gain / loss))
+    chart['RSI'] = 100 - 100 / (1 + gain / loss)
     macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
-    chart['macd'] = chart['macd'].fillna(macd)
-    chart['MACD Signal'] = chart['MACD Signal'].fillna(macd.ewm(span=9, adjust=False).mean())
+    chart['macd'] = macd
+    chart['MACD Signal'] = macd.ewm(span=9, adjust=False).mean()
     chart['Symbol'] = chart['Symbol'].fillna(tdata['Symbol'].iloc[0]) if len(tdata) else chart['Symbol']
     return chart
 
 def build_price_chart(ticker, tdata, bars=None):
     """Price line + moving averages + live buy/sell markers, volume, RSI, MACD and performance panels on one shared,
-    zoomable x-axis (range buttons 1M..10Y, unified hover). bars = daily OHLCV (data.ohlcv from bars_daily); missing days are drawn
+    zoomable x-axis (range buttons 1M..10Y, unified hover). bars = daily OHLCV (data.ohlcv_raw: unadjusted traded prices); missing days are drawn
     from the close alone."""
     chart = _with_bar_history(tdata, bars)
     chart = chart[chart.index >= chart.index.max() - WINDOW]
@@ -354,8 +357,8 @@ def build_intraday_chart(ticker, bars, view):
 def _daily_chart(ticker, mtime, _tdata, ledger_mtime=0.0):   # ledger_mtime hashed: a new fill rebuilds
     """(figure, ohlc lists) of the daily chart, built once per stock, signal file, and trade-ledger version
     (the 5 s reruns reuse it; a new fill rebuilds the markers)."""
-    from dashboard.data import ohlcv
-    bars = ohlcv(ticker)
+    from dashboard.data import ohlcv_raw
+    bars = ohlcv_raw(ticker)
     b = bars[bars.index >= _tdata['Date'].max() - WINDOW]
     return build_price_chart(ticker, _tdata, bars), {"x": [f"{d:%Y-%m-%d}" for d in b.index], **_ohlc_lists(b)}
 

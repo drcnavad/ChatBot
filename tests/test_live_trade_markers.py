@@ -192,6 +192,47 @@ if db.exists(ledger):
 else:
     print("skip real-ledger chart render (live_trade_ledger.csv not present)")
 
+# COST's $30 special dividend (ex 2026-11-24) made Adjustment.ALL closes ~2.9% below traded prices.
+# The chart must prefer raw bars over dividend-adjusted signal_analysis / bars_daily closes.
+if db.exists(ledger) and "COST" in signals().Symbol.values:
+    from dashboard.data import ohlcv as _ohlcv_all
+    from dashboard.style import GOOD, INK
+    tdata = signals()[signals().Symbol == "COST"]
+    adj = _ohlcv_all("COST")
+    raw = adj.copy()
+    ex = pd.Timestamp("2026-11-24")
+    # reconstructed raw: ALL close plus $30 on dates before the ex-dividend (exact on Nov 23)
+    raw.loc[raw.index < ex, ["Open", "High", "Low", "Close"]] = (
+        raw.loc[raw.index < ex, ["Open", "High", "Low", "Close"]] + 30.0)
+    fig_adj = build_price_chart("COST", tdata, adj)
+    fig_raw = build_price_chart("COST", tdata, raw)
+    def _close_on(fig, day):
+        t = next(x for x in fig.data if x.name == "Close")
+        for x, y in zip(t.x, t.y):
+            if pd.Timestamp(x).strftime("%Y-%m-%d") == day:
+                return float(y)
+        return None
+    def _marker_on(fig, day, side="BUY"):
+        name = "Bought" if side == "BUY" else "Sold"
+        t = next(x for x in fig.data if x.name == name)
+        for x, y in zip(t.x, t.y):
+            if str(x)[:10] == day:
+                return float(y)
+        return None
+    d = "2026-10-19"
+    adj_c, raw_c = _close_on(fig_adj, d), _close_on(fig_raw, d)
+    fill = _marker_on(fig_raw, d, "BUY")
+    check("COST Oct 19 adjusted close is the ALL/DB price (~967), not the traded close",
+          adj_c is not None and abs(adj_c - float(adj.loc[pd.Timestamp(d), "Close"])) < 0.02, adj_c)
+    check("COST Oct 19 line uses the raw close when raw bars are passed (~$30 higher)",
+          raw_c is not None and abs(raw_c - (float(adj.loc[pd.Timestamp(d), "Close"]) + 30)) < 0.02, raw_c)
+    check("COST Oct 19 fill marker stays at the traded VWAP on the raw chart",
+          fill is not None and abs(fill - 994.5145) < 0.02, fill)
+    if fill is not None and raw_c is not None and adj_c is not None:
+        check("COST Oct 19 fill is within 0.5% of the raw close, not ~2.9% above the ALL close",
+              abs(fill / raw_c - 1) < 0.005 and abs(fill / adj_c - 1) > 0.02,
+              (fill, raw_c, adj_c, fill / raw_c - 1, fill / adj_c - 1))
+
 
 if FAIL:
     print(f"\n{len(FAIL)} failed: {FAIL}")
