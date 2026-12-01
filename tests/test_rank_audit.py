@@ -127,8 +127,11 @@ def rs_at(D):
     return (pct * 2 - 1) * 100
 
 def eligible_at(D):
+    """>= 200 bars in the fetch window AND a bar on D itself. A stock with no bar on D (ROKU: no Alpaca bars after
+    Nov 6, 2026) is not ranked by the pipeline (its technicals have no row on D); counting it would add its sector ETF
+    return to the sector-vs-SPY percentiles and shift every other score."""
     c = close.loc[main_start:D, tradable]
-    return c.notna().sum() >= 200
+    return (c.notna().sum() >= 200) & c.iloc[-1].notna()
 
 def check_scores(D, title=""):
     """(b) RS, (a) score, (c) rank checks at D; returns (day frame, tradable rows)."""
