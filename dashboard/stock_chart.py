@@ -42,7 +42,7 @@ def _style(fig, height, x_range, lo, hi, tickformat, rangebreaks):
     """The shared look: white panels, dates under the price panel, prices on the right with a 6% margin."""
     fig.update_layout(
         height=height, hovermode='closest', margin=dict(l=10, r=70, t=44, b=24),
-        plot_bgcolor='#ffffff', paper_bgcolor='#ffffff', dragmode="zoom", bargap=0.15,
+        plot_bgcolor='#ffffff', paper_bgcolor='#ffffff', dragmode=False, bargap=0.15,
         legend=dict(orientation="h", yanchor="bottom", y=1.005, xanchor="right", x=0.9, font=dict(size=10, color='#334155'),
                     bgcolor="rgba(0,0,0,0)"),
         font=dict(family=CHART_FONT, size=11, color='#334155'),

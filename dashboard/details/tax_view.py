@@ -24,7 +24,7 @@ def _tax_report(hour_key, method, positions):
     d = _read_tax_inputs(hour_key)
     return tl.build(d["activities"], list(positions), method, d["client_ids"], today=datetime.now(CT).date())
 
-HARVEST_COLS = {"Loss": MONEY, "Short-term loss": MONEY, "Long-term loss": MONEY, "Why": st.column_config.TextColumn(width="large"),
+HARVEST_COLS = {"Loss": MONEY, "Short-term loss": MONEY, "Long-term loss": MONEY, "Why": st.column_config.TextColumn(width=160),
                 "Shares at a loss": st.column_config.NumberColumn(format="%.4g")}
 
 def _harvest_view(t):
@@ -83,7 +83,7 @@ def render_tax_view(p):
             shown = lots.assign(**{c: [f"{d:%b %-d, %Y}" for d in lots[c]] for c in ("Bought", "Holding from", "Long-term on")})
             shown["Gain"] = shown["Gain"].round(2) + 0.0                        # no "-$0.00"
             table(shown, ["Gain"], cols={**dict.fromkeys(("Basis / share", "Basis", "Price", "Value", "Gain"), MONEY),
-                                         "Shares": SHARES, "Note": st.column_config.TextColumn(width="medium")})
+                                         "Shares": SHARES, "Note": st.column_config.TextColumn(width=160)})
             soon = tl.turning_long_term(rep, 60)
             if len(soon):
                 warning_text(f"{len(soon)} lot(s) turn long-term within 60 days: "
@@ -144,7 +144,7 @@ def render_tax_view(p):
             money = {"Amount": MONEY, "Qualified (est.)": MONEY, "Year": INT}
             table(income.round(2), ["Amount"], cols=money)
             table(inc.assign(Date=[f"{d:%b %-d, %Y}" for d in inc["Date"]]).iloc[::-1].round(2), max_h=300,
-                  cols={**money, "Note": st.column_config.TextColumn(width="large")})
+                  cols={**money, "Note": st.column_config.TextColumn(width=160)})
     with tabs[6]:
         rows = []
         for m in tl.METHODS:

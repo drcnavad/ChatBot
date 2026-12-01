@@ -8,6 +8,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from dashboard.settings import DRAWINGS_DIR
+from dashboard.style import lock_chart_zoom
 
 _DIR = os.path.join(os.path.dirname(__file__), "chart_component")
 _JS = os.path.join(_DIR, "plotly.min.js")
@@ -57,8 +58,9 @@ def render_chart(fig, sym, ohlc, view="1Y", mode="Candles", intraday=False):
     # 1D / 5D: only the horizontal price levels carry over; a daily drawing (dates months apart) stretched the intraday
     # x-axis to its dates and squeezed today's candles into a sliver at the right edge (Oct 22, 2026)
     shown = [s for s in shapes if s.get("xref") == "x domain"] if intraday else shapes
-    fig.update_layout(shapes=list(fig.layout.shapes) + shown, dragmode=False,   # range only via the 1M..All buttons
+    fig.update_layout(shapes=list(fig.layout.shapes) + shown,   # range only via the 1M..All buttons
                       newshape=dict(line=dict(color="#7c3aed", width=2), fillcolor="rgba(124,58,237,0.08)"))
+    lock_chart_zoom(fig)
     # toolbar (line, rectangle, undo, redo, delete, erase), no scroll zoom: set by the component (index.html)
     out = _chart(spec=fig.to_json(), ohlc=ohlc, view=view, mode=mode, intraday=intraday, key=f"chart_{sym}",
                  default=None)

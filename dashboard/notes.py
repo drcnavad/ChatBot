@@ -35,12 +35,14 @@ def render_notes():
     edited = tidy(st.data_editor(
         notes, key="notes_editor", num_rows="dynamic", hide_index=True, width="stretch",
         column_config={
-            "Stock": st.column_config.TextColumn("Stock", max_chars=10),
-            "Date": st.column_config.DateColumn("Date", format="MMM D, YYYY", disabled=True, help="Filled in when the note is created"),
-            "End Date": st.column_config.DateColumn("End Date", format="MMM D, YYYY", help="Deleted at midnight after this day; blank keeps it"),
-            "Note": st.column_config.TextColumn("Note", width="large"),
-            "Action": st.column_config.SelectboxColumn("Action", options=ACTIONS),
-            "Price": st.column_config.NumberColumn("Price", format="$%.2f", min_value=0.0),
+            "Stock": st.column_config.TextColumn("Stock", max_chars=10, width=88),
+            "Date": st.column_config.DateColumn("Date", format="MMM D, YYYY", disabled=True, width="small",
+                                                help="Filled in when the note is created"),
+            "End Date": st.column_config.DateColumn("End Date", format="MMM D, YYYY", width="small",
+                                                    help="Deleted at midnight after this day; blank keeps it"),
+            "Note": st.column_config.TextColumn("Note", width=160),
+            "Action": st.column_config.SelectboxColumn("Action", options=ACTIONS, width=80),
+            "Price": st.column_config.NumberColumn("Price", format="$%.2f", min_value=0.0, width="small"),
         }))
     edited["Date"] = edited["Date"].where(edited["Date"].notna(), datetime.now(CT).date())
     if edited.to_csv(index=False) != notes.to_csv(index=False):

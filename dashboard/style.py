@@ -124,7 +124,7 @@ CSS = """
     [data-testid="stExpander"] details { border: none; }
     [data-testid="stExpander"] summary { padding: 0.85rem 1.1rem; }
     [data-testid="stExpander"] summary p { font-weight: 700; color: var(--sa-ink); font-size: 1rem; }
-    [data-testid="stDataFrame"] { border: 1px solid var(--sa-line); border-radius: 10px; overflow: hidden; }
+    [data-testid="stDataFrame"], [data-testid="stDataEditor"] { border: 1px solid var(--sa-line); border-radius: 10px; overflow: hidden; }
     [data-testid="stCaptionContainer"] { color: var(--sa-muted); line-height: 1.45; font-size: 0.8rem; }
     [data-testid="stAlert"] { border-radius: 12px; }
     .js-plotly-plot { border-radius: 12px; background: #fff; border: 1px solid var(--sa-line); padding: 4px; }
@@ -216,7 +216,10 @@ CSS = """
   .sa-news-voice { margin-left: auto; width: 36px; height: 36px; }
   .sa-news-item { font-size: 13.5px; flex-wrap: wrap; row-gap: 2px; }
   .sa-news-ago { flex-basis: 100%; }
-  [data-testid="stDataFrame"], [data-testid="stTable"], .sa-card { max-width: 100%; overflow-x: auto; }
+  [data-testid="stDataFrame"], [data-testid="stDataEditor"], [data-testid="stTable"], .sa-card {
+    max-width: 100%; overflow-x: auto !important; -webkit-overflow-scrolling: touch; }
+  /* Keep every column (don't squeeze the name column to the full phone width) and scroll sideways. */
+  [data-testid="stDataFrame"] > div, [data-testid="stDataEditor"] > div { min-width: 42rem; }
   .sa-kv-grid { min-width: 0; }
   iframe { max-width: 100%; }
   [data-testid="stPlotlyChart"] .modebar-container { display: none; }   /* Plotly charts: no toolbar on phones */
@@ -243,7 +246,45 @@ CSS = """
 """
 
 CHART_FONT = "Inter, system-ui, sans-serif"
-PCT_COL = st.column_config.NumberColumn(format="%.2f%%")
+
+# Plotly line charts: same no-box-zoom behavior as the Stock Analysis tab (drawings.render_chart / chart_component).
+PLOTLY_NO_ZOOM = dict(displayModeBar=False, scrollZoom=False, doubleClick=False, displaylogo=False)
+
+
+def lock_chart_zoom(fig):
+    """Turn off drag-to-box-zoom, pinch/scroll zoom and axis drag, as the stock chart does."""
+    fig.update_layout(dragmode=False)
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
+    return fig
+
+
+def plotly_chart(fig, **kw):
+    """st.plotly_chart with lock_chart_zoom and PLOTLY_NO_ZOOM (extra config= keys are merged on top)."""
+    lock_chart_zoom(fig)
+    cfg = {**PLOTLY_NO_ZOOM, **(kw.pop("config", {}) or {})}
+    return st.plotly_chart(fig, config=cfg, **kw)
+
+
+def sort_cell_value(text, data_v=None):
+    """Numeric value of a displayed $ / % / number cell, for header-click sort. Formatted text like +$1,234
+    or -4.10% stays display-only; the sort key is the number (data-v wins when present)."""
+    if data_v is not None and data_v != "":
+        try:
+            return float(data_v)
+        except (TypeError, ValueError):
+            pass
+    t = "" if text is None else str(text).strip()
+    if not t or t in {"—", "–"}:
+        return None
+    neg = t.lstrip().startswith("-")
+    try:
+        n = float(re.sub(r"[^0-9.]", "", t))
+    except ValueError:
+        return t
+    return -n if neg else n
+
+PCT_COL = st.column_config.NumberColumn(format="%.2f%%", width="small")
 
 MA_COLS = ['ma_10', 'ma_30', 'ma_50', 'ma_100', 'ma_200']
 MA_COLORS = ['#0ea5e9', '#8b5cf6', '#f59e0b', '#a16207', '#94a3b8']   # chart lines: sky, violet, amber, brown, slate
@@ -328,16 +369,59 @@ def usd(v, sign=True):
         return "—"
     return f"{'+' if sign and v > 0.005 else '-' if v < -0.005 else ''}${abs(v):,.2f}"
 
-MONEY = st.column_config.NumberColumn(format="dollar")
-SPCT, INT = st.column_config.NumberColumn(format="%+.2f%%"), st.column_config.NumberColumn(format="%d")
-SHARES = st.column_config.NumberColumn(format="%.4g")
+MONEY = st.column_config.NumberColumn(format="dollar", width="small")
+SPCT, INT = st.column_config.NumberColumn(format="%+.2f%%", width="small"), st.column_config.NumberColumn(format="%d", width="small")
+SHARES = st.column_config.NumberColumn(format="%.4g", width="small")
+
+# Identifier columns stay narrow on a phone so Value $ / Today % / etc. remain visible; long text is capped.
+_LABEL_WIDTH = {"Stock": 88, "Symbol": 88, "Ticker": 88, "Action": 80, "Side": 80, "Status": 88,
+                "Group": 80, "Sector": 110, "Name": 140, "Strategy": 140, "Compared with": 140, "Method": 140}
+_TEXT_WIDTH = {"Why": 160, "Note": 160, "Reason": 160, "Message": 180}
+_MONEY_NAMES = {"Price", "Value now", "Amount", "Proceeds", "Cost basis", "Basis", "Basis / share", "Value",
+                "Market value", "Avg price", "Avg_Buy", "Avg_Sell", "Buy_Price", "Sell_Price", "Qualified (est.)",
+                "Adjustment amount", "Gain or loss", "Loss", "Gain", "Short-term loss", "Long-term loss",
+                "Short-term gain", "Long-term gain", "Total gain", "Disallowed loss"}
+
+
+def money_column(**kw):
+    """NumberColumn that stays numeric (so header-click sorts by value) and displays as dollars."""
+    kw.setdefault("format", "dollar")
+    kw.setdefault("width", "small")
+    return st.column_config.NumberColumn(**kw)
+
+
+def default_column_config(df, cols=None):
+    """Fill in compact widths and numeric $ / % formats for columns the caller did not already configure.
+    Values stay numeric; Streamlit formats them, so sorting is numeric in both directions."""
+    out = dict(cols or {})
+    data = getattr(df, "data", df)
+    for c in data.columns:
+        if c in out:
+            continue
+        name = str(c)
+        if name in _LABEL_WIDTH:
+            out[c] = st.column_config.TextColumn(width=_LABEL_WIDTH[name])
+        elif name in _TEXT_WIDTH:
+            out[c] = st.column_config.TextColumn(width=_TEXT_WIDTH[name])
+        elif pd.api.types.is_numeric_dtype(data[c]):
+            if name.endswith(" $") or name in _MONEY_NAMES:
+                out[c] = money_column()
+            elif name.endswith(" %") or name.endswith("%") or name.endswith(" pp"):
+                out[c] = st.column_config.NumberColumn(format="%+.2f%%", width="small")
+            else:
+                out[c] = st.column_config.NumberColumn(width="small")
+    return out
+
 
 def table(df, tone=(), fit=False, max_h=None, cols=None, **kw):
     """Every dashboard table: st.dataframe (sortable, searchable) with no index, full width, `tone` columns colored,
-    height fitted to every row (fit) and/or capped at max_h; returns the selection event."""
+    height fitted to every row (fit) and/or capped at max_h; returns the selection event.
+    Name columns are narrow and $ / % columns stay numeric (NumberColumn) so a phone can scroll sideways
+    and a header click sorts by the number, not the formatted text."""
     n = len(getattr(df, "data", df))
     if fit or max_h:
         kw["height"] = min(max_h or 10 ** 6, 35 * (n + 1) + 3)
+    cols = default_column_config(df, cols)
     return st.dataframe(toned(df, list(tone)) if tone else df, hide_index=True, width="stretch", column_config=cols, **kw)
 
 def setup_page():

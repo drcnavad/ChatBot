@@ -176,7 +176,8 @@ for(const f of window.parent.document.querySelectorAll('iframe')){let d;try{d=f.
    let txt;if(col.endsWith(' $')){const a=Math.abs(val).toLocaleString('en-US',{maximumFractionDigits:0});
     txt=col==='Value $'?('$'+a):(val>0?'+$'+a:val<0?'-$'+a:'$0');}
    else{txt=(val>0?'+':'')+val.toFixed(2)+'%%';}
-   r.cells[i].textContent=txt;if(col!=='Value $')r.cells[i].style.color=val>0?G:val<0?B:I}}}
+   r.cells[i].dataset.v=val;r.cells[i].textContent=txt;
+   if(col!=='Value $')r.cells[i].style.color=val>0?G:val<0?B:I}}}
 </script>""" % (json.dumps(payload), GOOD, BAD, INK), height=0)
 
 TIP_CSS = ("visibility:hidden; position:absolute; z-index:9; left:6px; top:100%; width:520px; "
@@ -184,48 +185,82 @@ TIP_CSS = ("visibility:hidden; position:absolute; z-index:9; left:6px; top:100%;
            "border-radius:8px; box-shadow:0 6px 18px rgba(15,23,42,.3)")
 BOARD_CSS = """<style>
 body{margin:0;font-family:Inter,system-ui,-apple-system,sans-serif;font-size:14px;color:#0f172a}
-.wrap{border:1px solid #e2e8f0;border-radius:8px;overflow:visible}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th{position:sticky;top:0;background:#fff;color:#64748b;font-weight:400;text-align:left;cursor:pointer;user-select:none;white-space:nowrap}
+.wrap{border:1px solid #e2e8f0;border-radius:8px;overflow-x:auto;overflow-y:visible;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:max-content;min-width:100%;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:#fff;color:#64748b;font-weight:400;text-align:left;cursor:pointer;user-select:none;white-space:nowrap;z-index:5}
 th,td{height:34px;padding:0 9px;border-bottom:1px solid #f1f5f9;border-right:1px solid #f1f5f9;white-space:nowrap}
 td{position:relative} td.num,th.num{text-align:right}
-th.asc:after{content:" \\2191"} th.desc:after{content:" \\2193"}
+th.asc:after{content:" \2191"} th.desc:after{content:" \2193"}
 td .pd-t{display:block;white-space:pre-line;__TIP__} td:hover .pd-t{visibility:visible} tr.up td .pd-t{top:auto;bottom:100%}
+th:first-child,td:first-child{position:sticky;left:0;background:#fff;z-index:4}
+th:first-child{z-index:6}
+th.strategy,td.strategy{position:sticky;background:#fff;z-index:3;box-shadow:4px 0 6px -4px rgba(15,23,42,.18)}
+th.strategy{z-index:6}
+@media (max-width: 700px){
+  th,td{padding:0 6px;font-size:12.5px}
+  th.strategy,td.strategy{max-width:9.5rem}
+  td.strategy .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  td .pd-t{width:min(280px,calc(100vw - 24px));left:0}
+}
 </style>""".replace("__TIP__", TIP_CSS)
 SORT_JS = """<script>
 const T=document.querySelector('table'),B=T.tBodies[0];
-const fit=()=>{const h=document.body.scrollHeight;window.frameElement&&(window.frameElement.style.height=h+'px')};
+const num=t=>{t=String(t||'').trim();if(!t||t==='\u2014')return null;
+ const neg=/^\\s*-/.test(t);const n=parseFloat(t.replace(/[^0-9.]/g,''));
+ if(isNaN(n))return t;return neg?-n:n};
+const val=c=>{if(c.dataset.v!==undefined&&c.dataset.v!==''){const n=parseFloat(c.dataset.v);if(!isNaN(n))return n;}
+ const t=c.querySelector('.nm')?c.querySelector('.nm').textContent:c.innerText;return num(t)};
+const pin=()=>{const r=T.querySelector('thead th:first-child');if(!r)return;
+ const w=r.getBoundingClientRect().width;
+ T.querySelectorAll('th:nth-child(2),td:nth-child(2)').forEach(c=>c.style.left=w+'px')};
+const fit=()=>{pin();const h=document.body.scrollHeight+4;window.frameElement&&(window.frameElement.style.height=h+'px')};
 T.querySelectorAll('thead th').forEach((th,i)=>th.onclick=()=>{const d=th.classList.contains('asc')?-1:1;
  T.querySelectorAll('th').forEach(x=>x.classList.remove('asc','desc'));th.classList.add(d>0?'asc':'desc');
- const v=r=>{const c=r.cells[i];const t=c.firstChild&&c.firstChild.nodeType==3?c.firstChild.data:c.innerText;
-  const n=parseFloat(t.replace(/[%+,]/g,''));return isNaN(n)?(t.trim()?t:null):n};
+ const v=r=>val(r.cells[i]);
  [...B.rows].sort((a,b)=>{const x=v(a),y=v(b);if(x===null)return 1;if(y===null)return -1;
-  return (typeof x=='number'&&typeof y=='number'?x-y:String(x).localeCompare(String(y)))*d}).forEach(r=>B.appendChild(r));flip()});
+  return (typeof x=='number'&&typeof y=='number'?x-y:String(x).localeCompare(String(y)))*d}).forEach(r=>B.appendChild(r));
+ flip();fit()});
 const flip=()=>[...B.rows].forEach((r,k)=>r.classList.toggle('up',k>=B.rows.length-8&&k>8));flip();
+fit();
+if(window.ResizeObserver)new ResizeObserver(fit).observe(T);
 </script>"""
+
+def _fmt_cell(col, v, dollar, pct):
+    """Display text for a leaderboard number, with data-v so header-click sort uses the raw number (not +$1,234)."""
+    if pd.isna(v):
+        return ""
+    if col == "Rank":
+        txt = f"{v:.0f}"
+    elif col == "Value $":
+        txt = f"${v:,.0f}"
+    elif col == "Total $":
+        txt = f"+${v:,.0f}" if v > 0 else (f"-${abs(v):,.0f}" if v < 0 else "$0")
+    elif col in dollar or col in pct:
+        txt = f"{v:+.2f}%"
+    else:
+        return None
+    return f'<span data-v="{float(v)}">{txt}</span>'
+
 
 def board_html(sty, board, pct):
     """The leaderboard as an HTML table (st.dataframe has no cell tooltips): the same tones and highlighted rows, click a
-    header to sort, and hovering a strategy name shows its rule and current holdings (hover_tips); nothing else visible."""
+    header to sort, and hovering a strategy name shows its rule and current holdings (hover_tips); nothing else visible.
+    On a phone the name column is narrow and pinned, and the rest of the columns scroll sideways."""
     import streamlit.components.v1 as components
     tips = dict(zip(board["Strategy"], hover_tips(board)["Strategy"]))
-    name = lambda v: esc(v) + (f'<span class="pd-t">{esc(tips[v])}</span>' if tips.get(v) else "")   # noqa: E731
+    name = lambda v: f'<span class="nm">{esc(v)}</span>' + (f'<span class="pd-t">{esc(tips[v])}</span>' if tips.get(v) else "")   # noqa: E731
     dollar = [c for c in ("Value $", "Total $") if c in board.columns]
     pct = [c for c in pct if c not in dollar]
-    fmt = {"Rank": lambda v: "" if pd.isna(v) else f"{v:.0f}", "Strategy": name,
-           **{c: "{:+.2f}%" for c in pct},
-           **{"Value $": (lambda v: "" if pd.isna(v) else f"${v:,.0f}"),
-              "Total $": (lambda v: "" if pd.isna(v) else (
-                  f"+${v:,.0f}" if v > 0 else (f"-${abs(v):,.0f}" if v < 0 else "$0")))}}
+    fmt = {"Strategy": name, **{c: (lambda v, c=c: _fmt_cell(c, v, dollar, pct)) for c in board.columns if c != "Strategy"}}
     # Total $: live $ change since Oct 29 start (Value − $185k; live row = equity − put-in). Value $: plain.
+    cls = ["num" if c in pct or c in dollar or c == "Rank" else ("strategy" if c == "Strategy" else "") for c in board.columns]
     sty = (sty.format({k: v for k, v in fmt.items() if k in board.columns}, na_rep="")
-           .set_td_classes(pd.DataFrame([["num" if c in pct or c in dollar or c == "Rank" else "" for c in board.columns]] * len(board),
-                                        index=board.index, columns=board.columns))
+           .set_td_classes(pd.DataFrame([cls] * len(board), index=board.index, columns=board.columns))
            .hide(axis="index"))
-    head = "".join(f'<th class="{"num" if c in pct or c in dollar or c == "Rank" else ""}">{esc(c)}</th>' for c in board.columns)
+    head = "".join(f'<th class="{c}">{esc(col)}</th>' for col, c in zip(board.columns, cls))
     body = sty.to_html()
     body = body[:body.index("<thead>")] + f"<thead><tr>{head}</tr></thead>" + body[body.index("</thead>") + 8:]
-    components.html(f'{BOARD_CSS}<div class="wrap">{body}</div>{SORT_JS}', height=35 * (len(board) + 1) + 4)
+    components.html(f'{BOARD_CSS}<div class="wrap">{body}</div>{SORT_JS}', height=35 * (len(board) + 1) + 18)
 
 def render_curve(board, values):
     """Interactive growth chart since FORWARD_START. Default: the live strategy, QQQ, SPY and this week's top 3 strategies
@@ -233,7 +268,7 @@ def render_curve(board, values):
     import plotly.graph_objects as go
     import forward_test as ft
     from backtest_engine import FORWARD_START
-    from dashboard.style import CHART_FONT
+    from dashboard.style import CHART_FONT, plotly_chart
     start = pd.Timestamp(FORWARD_START)
     v = values.assign(Date=pd.to_datetime(values["Date"]))
     v = v[v["Date"] >= start]
@@ -269,7 +304,7 @@ def render_curve(board, values):
                       plot_bgcolor="#fff", paper_bgcolor="#fff", hovermode="x unified",
                       legend=dict(orientation="h", y=-0.2, yanchor="top", x=0, xanchor="left", font=dict(size=11)),
                       yaxis=dict(ticksuffix="%", gridcolor="#f1f5f9", zeroline=False), xaxis=dict(gridcolor="#f1f5f9", tickformat="%b %-d"))
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    plotly_chart(fig, width="stretch")
 
 HIGHLIGHT_BG = "background-color: #e2e8f0; font-weight: 700"   # subtle slate on the white table
 

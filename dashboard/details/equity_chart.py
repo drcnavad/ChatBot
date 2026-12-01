@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from dashboard.style import BAD, CHART_FONT, GOOD, show_html, usd
+from dashboard.style import BAD, CHART_FONT, GOOD, lock_chart_zoom, show_html, usd
 
 START = pd.Timestamp("2026-10-09")          # the live account's history starts here; nothing earlier is shown
 BENCH = {"QQQ": "#64748b", "SPY": "#d97706", "DIA": "#7c3aed"}   # comparisons: Nasdaq-100, S&P 500, Dow
@@ -120,15 +120,15 @@ def equity_figure(d, bench, shown=("QQQ",), intraday=False):
         fig.add_trace(go.Scatter(x=qv.index, y=qv.values, mode="lines", name=f"{sym} (same start)",
                                  line=dict(color=BENCH[sym], width=1.4, dash="dot"), hoverinfo="none"), row=1, col=1)
     fig.update_layout(height=380, margin=dict(l=10, r=70, t=44, b=24), hovermode="closest",
-                      dragmode=False, plot_bgcolor="#fff", paper_bgcolor="#fff",
+                      plot_bgcolor="#fff", paper_bgcolor="#fff",
                       font=dict(family=CHART_FONT, size=11, color="#334155"),
                       legend=dict(orientation="h", x=1, xanchor="right", y=1.0, yanchor="bottom", font=dict(size=10),
                                   bgcolor="rgba(0,0,0,0)"))
-    fig.update_xaxes(showgrid=False, fixedrange=True, tickformat="%-I:%M %p" if intraday else "%b %Y",
+    fig.update_xaxes(showgrid=False, tickformat="%-I:%M %p" if intraday else "%b %Y",
                      rangebreaks=[dict(bounds=["sat", "mon"])] + ([dict(bounds=[16, 9.4], pattern="hour")] if intraday else []))
-    fig.update_yaxes(side="right", gridcolor="#f1f5f9", zeroline=False, fixedrange=True, tickfont=dict(size=10, color="#64748b"))
+    fig.update_yaxes(side="right", gridcolor="#f1f5f9", zeroline=False, tickfont=dict(size=10, color="#64748b"))
     fig.update_yaxes(tickformat="$,.0f", row=1, col=1)
-    return fig
+    return lock_chart_zoom(fig)
 
 @st.fragment(run_every=30)      # new Alpaca portfolio history every refresh slot (30 s open, 5 min closed)
 def render_equity_chart():

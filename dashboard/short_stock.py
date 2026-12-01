@@ -5,7 +5,7 @@ import streamlit as st
 
 from dashboard.data import _YF_OK, _yf, read_report_csv
 from dashboard.settings import SHORT_HISTORY_CSV
-from dashboard.style import CHART_FONT, MA_COLORS, TEAL, md_tone, section, tone
+from dashboard.style import CHART_FONT, MA_COLORS, TEAL, md_tone, plotly_chart, section, tone
 
 def load_short_history():
     """Reports/short_history_reference.csv (stocks in the list with < 200 days of prices); None when missing or empty."""
@@ -57,4 +57,4 @@ def render_short_stock(sym, r):
                       font=dict(family=CHART_FONT, size=11, color="#334155"), yaxis=dict(tickformat="$,.0f", gridcolor="#eef2f7"),
                       legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, bgcolor="#f8fafc",
                                   bordercolor="#e2e8f0", borderwidth=1, title=dict(text="<b>Legend</b>  ")))
-    st.plotly_chart(fig, width="stretch", key=f"short_chart_{sym}")
+    plotly_chart(fig, width="stretch", key=f"short_chart_{sym}")
