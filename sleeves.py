@@ -348,8 +348,10 @@ def write_strategy_picks(day, path=None, inp=None, led=None):
     pw = pw[pw > 0]
     try:  # display only: add the tech rebound sleeve's preview names (never breaks this write or trading)
         px = {s: float(close.at[d, s]) for s in close.columns if d in close.index and _num(close.at[d, s])}
+        # Live weekly calendar (inp), not p_inp: rebalance_inputs marks today as a Friday, which would
+        # turn the sleeve on mid-week. The live trigger only changes on a real Friday.
         sl, _note = rebound_targets(
-            d, p_inp, {s: float(pw.get(s) or 0.0) for s in pw.index},
+            d, inp, {s: float(pw.get(s) or 0.0) for s in pw.index},
             prev=rebound_prev(led), px=px, held=held)
         if sl:
             pw = pw.copy()
