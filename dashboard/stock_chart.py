@@ -10,7 +10,7 @@ from dashboard.data import last_next_earnings, live_quote
 from dashboard.history import (RS_COLORS, daily_status,
     relative_strength_lines)
 from dashboard.settings import CT
-from dashboard.style import (BAD, CHART_FONT, EARN_LINE, GOOD, MA_COLORS, MA_COLS, TEAL)
+from dashboard.style import (BAD, CHART_FONT, EARN_LINE, GOOD, INK, MA_COLORS, MA_COLS, TEAL)
 
 WINDOW = pd.Timedelta(days=3700)         # chart data: ~10 years (buttons up to 10Y; shorter for later IPOs); MAs / RSI / MACD use the full history
 FUTURE = 0.015                           # a small blank margin after the last bar (share of the shown span)
@@ -27,12 +27,10 @@ def _new_fig(heights, titles, spacing):
     return fig
 
 def _add_price(fig, x, bars, vol_row, text=None):
-    """Candles + the hidden close line (Candles / Line switch) in row 1, volume bars (green up / red down) in vol_row."""
-    fig.add_trace(go.Candlestick(x=x, open=bars["Open"], high=bars["High"], low=bars["Low"], close=bars["Close"],
-                                 name="Close", text=text, increasing=dict(line=dict(color=GOOD, width=1), fillcolor=GOOD),
-                                 decreasing=dict(line=dict(color=BAD, width=1), fillcolor=BAD), showlegend=False,
-                                 hoverinfo="none"), row=1, col=1)
-    fig.add_trace(close_line(x, bars["Close"]), row=1, col=1)
+    """Close line in row 1, volume bars (green up / red down) in vol_row."""
+    fig.add_trace(go.Scatter(x=x, y=bars["Close"], mode="lines", name="Close", text=text,
+                             line=dict(color="#0f172a", width=1.6), showlegend=False, hoverinfo="none"),
+                  row=1, col=1)
     if "Volume" in bars and bars["Volume"].notna().any():
         fig.add_trace(go.Bar(x=x, y=bars["Volume"], name="Volume", showlegend=False, hoverinfo="none",
                              marker=dict(color=[VOL_UP if u else VOL_DOWN for u in bars["Close"] >= bars["Open"]], line_width=0)),
@@ -46,7 +44,8 @@ def _style(fig, height, x_range, lo, hi, tickformat, rangebreaks):
         legend=dict(orientation="h", yanchor="bottom", y=1.005, xanchor="right", x=0.9, font=dict(size=10, color='#334155'),
                     bgcolor="rgba(0,0,0,0)"),
         font=dict(family=CHART_FONT, size=11, color='#334155'),
-        hoverlabel=dict(bgcolor="#ffffff", bordercolor="#e2e8f0", font_size=11, font_family=CHART_FONT))
+        hoverlabel=dict(bgcolor="#ffffff", bordercolor="#e2e8f0",
+                        font=dict(size=11, family=CHART_FONT, color=INK)))
     fig.update_xaxes(type="date", range=x_range, showspikes=False, rangeslider_visible=False, rangebreaks=rangebreaks,
                      tickformat=tickformat, **(GRID | dict(showgrid=False)))
     fig.update_xaxes(showticklabels=True, ticks="outside", ticklen=3, tickcolor="#e2e8f0", row=1, col=1)
@@ -77,7 +76,7 @@ def _with_bar_history(tdata, bars):
     return chart
 
 def build_price_chart(ticker, tdata, bars=None):
-    """Candlesticks + moving averages + live buy/sell markers, volume, RSI, MACD and performance panels on one shared,
+    """Price line + moving averages + live buy/sell markers, volume, RSI, MACD and performance panels on one shared,
     zoomable x-axis (range buttons 1M..10Y, unified hover). bars = daily OHLCV (data.ohlcv from bars_daily); missing days are drawn
     from the close alone."""
     chart = _with_bar_history(tdata, bars)
@@ -129,11 +128,18 @@ def build_price_chart(ticker, tdata, bars=None):
             if e.empty:
                 continue
             fig.add_trace(go.Scatter(
-                x=e["Day"], y=e["Price"], mode="markers", name=name,
+                # Date string (YYYY-MM-DD, the CT session of the fill) so Plotly does not shift
+                # a midnight timestamp; y is the VWAP fill, not that day's close.
+                x=pd.to_datetime(e["Day"]).dt.strftime("%Y-%m-%d"), y=e["Price"],
+                mode="markers", name=name,
                 marker=dict(symbol=symbol, size=e["Size"].tolist(), color=color,
                             line=dict(width=1.2, color="#ffffff")),
                 text=e["Legend"].tolist(),
                 hovertext=e["Hover"].tolist(), hovertemplate="%{hovertext}<extra></extra>",
+                # Plotly auto-picks a light font for a green/red marker, which vanished on the
+                # default white tooltip; pin a contrasting label (green/red bg, white text).
+                hoverlabel=dict(bgcolor=color, bordercolor=color,
+                                font=dict(size=11, family=CHART_FONT, color="#ffffff")),
                 showlegend=False), row=1, col=1)
 
     # Real account (Reports/live_trade_ledger.csv fills): green dashed entry line + green price, red dashed exit line + red price; dashed entry line from the entry date while held, dashed exit
@@ -205,7 +211,7 @@ def build_price_chart(ticker, tdata, bars=None):
             fig.update_yaxes(row=row_of[name], col=1, **kw)
     # No floating tooltip for the series: the chart component shows their values in a top-left legend per panel and
     # draws a dotted crosshair with the price at the cursor on the right axis (chart_component/index.html).
-    legend_traces = {"Close", "Close line", "Volume", "RSI", "MACD", "MACD signal"} | {n for n, _s in rs_lines.values()}
+    legend_traces = {"Close", "Volume", "RSI", "MACD", "MACD signal"} | {n for n, _s in rs_lines.values()}
     fig.for_each_trace(lambda t: t.update(hoverinfo="none", hovertemplate=None)
                        if t.name in legend_traces or (t.name or "").startswith("MA ") else None)
     return fig
@@ -243,7 +249,8 @@ def _filled_rows(path, ledger_mtime):   # no leading underscore: st.cache_data m
     t = t[(t["Filled_Qty"] > 0) & t["When"].notna() & t["Fill_Price"].notna()]
     if t.empty:
         return empty
-    # Filled_CT is Chicago time; if a tz is present, convert to CT then drop it so Day is the session date
+    # Filled_CT is Chicago time (naive). If a tz is present, convert to CT first so Day is the
+    # trading-session calendar date in America/Chicago, then store midnight naive (same as bars).
     if getattr(t["When"].dt, "tz", None) is not None:
         t["When"] = t["When"].dt.tz_convert(CT).dt.tz_localize(None)
     t["Day"] = t["When"].dt.normalize()
@@ -333,13 +340,8 @@ def account_trade_lines(ticker, ledger_csv=None):
         return {"Entry": (lots[0][0].normalize(), round(sum(x[1] * x[2] for x in lots) / sh, 2))}
     return {"Exit": (last_sell[0].normalize(), round(last_sell[1], 2))} if last_sell else {}
 
-def close_line(x, close):
-    """The close as a line (the Candles / Line switch shows this or the candles; the component sets which)."""
-    return go.Scatter(x=x, y=close, mode="lines", name="Close line", visible=False, showlegend=False,
-                      line=dict(color="#0f172a", width=1.6), hoverinfo="none")
-
 def build_intraday_chart(ticker, bars, view):
-    """1D / 5D buttons: today's 5-minute or the week's 15-minute candles (data.intraday_ohlcv) with volume; nights and
+    """1D / 5D buttons: today's 5-minute or the week's 15-minute close line (data.intraday_ohlcv) with volume; nights and
     weekends left out of the axis. Same look, legend and crosshair as the daily chart."""
     fig = _new_fig([0.78, 0.22], ["", "Volume"], 0.05)
     _add_price(fig, bars.index, bars, 2)
@@ -359,9 +361,9 @@ def _daily_chart(ticker, mtime, _tdata, ledger_mtime=0.0):   # ledger_mtime hash
 
 @st.fragment(run_every=5)
 def render_stock_chart(ticker, tdata):
-    """The stock chart with its range buttons (1D / 5D intraday, 1M..10Y daily) and Candles / Line, all in this one
-    fragment: a click reruns only the chart, and 1D / 5D refresh live every 5 s (1D: Alpaca REST bars + the SIP
-    stream). Range and type are kept in the session; your drawings (dashboard/drawings.py) on the daily views."""
+    """The stock chart with its range buttons (1D / 5D intraday, 1M..10Y daily), all in this one fragment: a click
+    reruns only the chart, and 1D / 5D refresh live every 5 s (1D: Alpaca REST bars + the SIP stream). The range is
+    kept in the session; your drawings (dashboard/drawings.py) on the daily views."""
     import copy
     from dashboard.data import intraday_ohlcv
     from dashboard.drawings import render_chart
@@ -370,13 +372,12 @@ def render_stock_chart(ticker, tdata):
     view = st.session_state.get(f"chart_view_{ticker}", "1Y")
     if view == "1W":
         view = "5D"
-    mode = st.session_state.get("chart_mode", "Candles")
     if view in ("1D", "5D"):
         b = live_1d_bars(ticker) if view == "1D" else intraday_ohlcv(ticker, "5D")
         if len(b):
             fig = build_intraday_chart(ticker, b, view)
             render_chart(fig, ticker, {"x": [f"{d:%Y-%m-%dT%H:%M}" for d in b.index], **_ohlc_lists(b)},
-                         view=view, mode=mode, intraday=True)
+                         view=view, intraday=True)
             if view == "1D":
                 from dashboard.live_stream import live_stream
                 ls = live_stream()
@@ -387,7 +388,7 @@ def render_stock_chart(ticker, tdata):
         view = "1Y"
     fig, ohlc = _daily_chart(ticker, mtime(SIGNAL_CSV), tdata, _ledger_mtime())
     fig, ohlc = with_today(ticker, copy.deepcopy(fig), {k: list(v) for k, v in ohlc.items()})
-    render_chart(fig, ticker, ohlc, view=view, mode=mode)
+    render_chart(fig, ticker, ohlc, view=view)
 
 def _values(v):
     """A trace array as a list: plotly keeps cached figures' numbers as {'dtype', 'bdata'} (base64), decoded here."""
@@ -425,14 +426,13 @@ def with_today(ticker, fig, ohlc):
         else:
             ohlc[name][-1] = val
     for t in fig.data:
-        is_candle = t.type == "candlestick"
-        if not (is_candle or t.name in ("Close line", "Volume")) or t.x is None or not len(t.x):
+        if t.name not in ("Close", "Volume") or t.x is None or not len(t.x):
             continue
         xs = _values(t.x)
         last = pd.Timestamp(xs[-1]).normalize()
         if last > day:
             continue
-        cols = {"open": o, "high": h, "low": lo, "close": c} if is_candle else {"y": v if t.name == "Volume" else c}
+        cols = {"y": v if t.name == "Volume" else c}
         if last < day:
             xs.append(day)
             t.x = xs

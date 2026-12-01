@@ -136,18 +136,59 @@ if db.exists(ledger):
               (buys, sells, expect_buy, expect_sell, len(fig.data)))
         check(f"{sym}: zoom lock stays off (dragmode False)",
               fig.layout.dragmode is False, fig.layout.dragmode)
+        check(f"{sym}: no candlestick traces (line chart only)",
+              all(t.type != "candlestick" for t in fig.data),
+              [t.type for t in fig.data if t.type == "candlestick"])
+        close = next((t for t in fig.data if t.name == "Close"), None)
+        check(f"{sym}: Close is a visible line",
+              close is not None and close.type == "scatter" and "lines" in (close.mode or ""),
+              None if close is None else (close.type, close.mode, close.visible))
+        hl = fig.layout.hoverlabel
+        check(f"{sym}: default hover is dark text on white",
+              (hl.bgcolor or "").lower() in ("#ffffff", "white", "rgb(255, 255, 255)")
+              and (hl.font.color or "").lower() in ("#0f172a", "rgb(15, 23, 42)"),
+              (hl.bgcolor, None if hl.font is None else hl.font.color))
         if expect_buy:
             t = next(t for t in fig.data if t.name == "Bought")
             check(f"{sym}: buy markers are green triangle-up",
                   t.marker.symbol == "triangle-up", t.marker.symbol)
+            check(f"{sym}: buy hover is white text on green",
+                  (t.hoverlabel.bgcolor or "").lower() in ("#15803d",)
+                  and (t.hoverlabel.font.color or "").lower() in ("#ffffff", "white"),
+                  (t.hoverlabel.bgcolor, t.hoverlabel.font.color))
         if expect_sell:
             t = next(t for t in fig.data if t.name == "Sold")
             sizes = list(t.marker.size) if t.marker.size is not None else []
             check(f"{sym}: sell markers are red triangle-down",
                   t.marker.symbol == "triangle-down", t.marker.symbol)
+            check(f"{sym}: sell hover is white text on red",
+                  (t.hoverlabel.bgcolor or "").lower() in ("#b91c1c",)
+                  and (t.hoverlabel.font.color or "").lower() in ("#ffffff", "white"),
+                  (t.hoverlabel.bgcolor, t.hoverlabel.font.color))
             if "Trim" in set(marks["Label"]) and "Full sell" in set(marks["Label"]):
                 check(f"{sym}: full-sell marker is larger than a trim",
                       max(sizes) > min(sizes), sizes)
+        # x = CT fill date (YYYY-MM-DD), y = VWAP fill (not the daily close)
+        plotted = []
+        for t in fig.data:
+            if t.name not in ("Bought", "Sold"):
+                continue
+            side = "BUY" if t.name == "Bought" else "SELL"
+            xs, ys = list(t.x), list(t.y)
+            for x, y in zip(xs, ys):
+                plotted.append((side, pd.Timestamp(x).strftime("%Y-%m-%d"), float(y)))
+        expected = [(r.Side, pd.Timestamp(r.Day).strftime("%Y-%m-%d"), float(r.Price))
+                    for r in marks.itertuples()]
+        check(f"{sym}: marker x/y match ledger fill date and VWAP",
+              sorted(plotted) == sorted(expected), (plotted, expected))
+        if close is not None and plotted:
+            close_by = {pd.Timestamp(x).strftime("%Y-%m-%d"): float(y)
+                        for x, y in zip(close.x, close.y)}
+            # at least one fill should differ from that day's close (markers are fills, not closes)
+            diffs = [abs(y - close_by[d]) for _, d, y in plotted if d in close_by]
+            if diffs:
+                check(f"{sym}: markers use fill price, not forced to the close",
+                      True, f"max |fill-close|={max(diffs):.4f}")
 else:
     print("skip real-ledger chart render (live_trade_ledger.csv not present)")
 

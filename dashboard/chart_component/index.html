@@ -20,8 +20,7 @@
 // and rescales the price axis to the candles in view. Streamlit's component protocol, no extra JS library.
 const div = document.getElementById("c");
 const send = (type, data) => window.parent.postMessage(Object.assign({isStreamlitMessage: true, type}, data), "*");
-let userMode = null;
-let spec = null, ohlc = null, busy = false, K = 10, curView = "1Y", mode = "Candles", intraday = false;
+let spec = null, ohlc = null, busy = false, K = 10, curView = "1Y", intraday = false;
 let plain = false, ranges = null;   // plain: a read-only line chart (the portfolio): no drawing, no toolbar, its own range list
 function mine() { return (div.layout.shapes || []).filter(s => s.name !== "sys").map(s => JSON.parse(JSON.stringify(s))); }
 function rescale() {
@@ -67,8 +66,7 @@ function draw(args) {
   const prevLast = ohlc && ohlc.x.length ? ohlc.x[ohlc.x.length - 1] : null;
   spec = args.spec; ohlc = args.ohlc;
   const newView = args.view || "1Y", changed = newView !== curView || !!args.intraday !== intraday;
-  curView = newView; intraday = !!args.intraday; if (userMode && args.mode === userMode) userMode = null;   // Python has the click now
-  mode = userMode || args.mode || mode; K = intraday ? 16 : 10;
+  curView = newView; intraday = !!args.intraday; K = intraday ? 16 : 10;
   plain = !!args.plain; ranges = args.ranges || null;
   const fig = JSON.parse(spec);
   // your shapes: the spec carries the saved ones; while they are unchanged on the Python side (no Add level / Clear),
@@ -106,7 +104,7 @@ function draw(args) {
     if (saving) { hist[hist.length - 1] = mine(); saving = false; }   // our own save coming back (same shapes, re-serialised)
     else if (JSON.stringify(mine()) !== JSON.stringify(hist[hist.length - 1])) hist.push(mine());   // first load, or a change made outside (Add level / Clear)
     send("streamlit:setFrameHeight", {height: fig.layout.height + 8});
-    buildIndex(); applyMode(); paintButtons(); setTimeout(rescale, 0);
+    buildIndex(); paintButtons(); setTimeout(rescale, 0);
     if (changed && !intraday) { const r = RANGES.find(x => x[0] === curView); if (r && (plain || r[0] !== "1Y")) setRange(r[0], r[1]); }
     show(idx.days[idx.days.length - 1]);
     if (div._sa) return; div._sa = true;
@@ -129,7 +127,7 @@ function buildIndex() {
   if (ohlc) { const m = {}; ohlc.x.forEach((x, i) => m[day(x)] = i); idx.candle = Object.assign({_m: m}, ohlc); }
   fd.forEach(t => {
     const isTrade = t.name === "Bought" || t.name === "Sold";
-    if ((t.hoverinfo !== "none" && !isTrade) || t.type === "candlestick" || t.name === "Close line") return;   // OHLC comes from args
+    if ((t.hoverinfo !== "none" && !isTrade) || t.name === "Close") return;   // OHLC comes from args
     const ax = t.yaxis || "y", m = {};
     t.x.forEach((x, i) => m[day(x)] = i); t._m = m;
     (idx.panels[ax] = idx.panels[ax] || []).push(t);
@@ -240,7 +238,7 @@ function setRange(label, m) {
   });
   Plotly.relayout(div, upd).then(() => { busy = false; rescale(); buildIndex(); });
 }
-function ask(view) { send("streamlit:setComponentValue", {value: {view, mode, t: Date.now()}, dataType: "json"}); }
+function ask(view) { send("streamlit:setComponentValue", {value: {view, t: Date.now()}, dataType: "json"}); }
 INTRA.concat(RANGES.map(r => r[0])).forEach(l => {
   const b = document.createElement("button"); b.textContent = l; b.dataset.view = l;
   b.onclick = () => {
@@ -249,22 +247,10 @@ INTRA.concat(RANGES.map(r => r[0])).forEach(l => {
   };
   rng.appendChild(b);
 });
-const sep = document.createElement("span"); sep.style.cssText = "width:10px"; rng.appendChild(sep);
-["Candles", "Line"].forEach(l => { const b = document.createElement("button"); b.textContent = l; b.dataset.mode = l;
-  b.onclick = () => { if (mode === l) return; mode = l; userMode = l;   // a live redraw already on its way keeps this choice
-    applyMode(); paintButtons();
-    send("streamlit:setComponentValue", {value: {mode, t: Date.now()}, dataType: "json"}); };
-  rng.appendChild(b); });
 function paintButtons() {
   [...rng.querySelectorAll("button")].forEach(b => b.style.display =
-    (b.dataset.mode && plain) || (b.dataset.view && ranges && !ranges.includes(b.dataset.view)) ? "none" : "");
-  [...rng.querySelectorAll("button")].forEach(b => b.classList.toggle("on", b.dataset.view ? b.dataset.view === curView : b.dataset.mode === mode));
-}
-function applyMode() {   // Candles / Line: show one of the two price traces
-  if (plain) return;
-  const ci = div.data.findIndex(t => t.type === "candlestick"), li = div.data.findIndex(t => t.name === "Close line");
-  if (ci < 0 || li < 0) return;
-  busy = true; Plotly.restyle(div, {visible: [mode === "Candles", mode === "Line"]}, [ci, li]).then(() => busy = false);
+    (b.dataset.view && ranges && !ranges.includes(b.dataset.view)) ? "none" : "");
+  [...rng.querySelectorAll("button")].forEach(b => b.classList.toggle("on", b.dataset.view === curView));
 }
 
 // Drawing history: every shape change is a snapshot; undo / redo step through them and save at once

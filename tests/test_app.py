@@ -111,8 +111,10 @@ def price_chart_ok(at, sym):
         return expect(False, f"{sym}: no price chart")
     f = price[0]
     on_x = {t.get("name"): t for t in f["data"] if t.get("xaxis", "x") == "x" and t.get("yaxis", "y") == "y"}
-    probs = [n for n in ["Close"] + MA_NAMES if n not in on_x or _finite(on_x[n].get("close" if n == "Close" else "y")) == 0
+    probs = [n for n in ["Close"] + MA_NAMES if n not in on_x or _finite(on_x[n].get("y")) == 0
              or _finite(on_x[n].get("x")) == 0]
+    if any(t.get("type") == "candlestick" for t in f["data"]):
+        probs.append("candlestick traces should be gone (line chart only)")
     if f["layout"].get("xaxis", {}).get("type") != "date":
         probs.append("x-axis not a date axis")
     expect(not probs, f"{sym}: price chart problems {probs}")

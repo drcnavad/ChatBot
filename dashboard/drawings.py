@@ -49,9 +49,9 @@ def rerun_chart():
     except st.errors.StreamlitAPIException:
         st.rerun()
 
-def render_chart(fig, sym, ohlc, view="1Y", mode="Candles", intraday=False):
+def render_chart(fig, sym, ohlc, view="1Y", intraday=False):
     """The chart with your saved shapes; a drawn / moved / erased shape is saved at once. The component also reports
-    a range button that needs other data (1D / 5D intraday <-> daily) and the Candles / Line choice (kept per session)."""
+    a range button that needs other data (1D / 5D intraday <-> daily)."""
     for s in fig.layout.shapes:
         s.name = "sys"                            # the chart's own shapes (earnings lines, held periods) are never saved
     shapes = load(sym)
@@ -62,12 +62,10 @@ def render_chart(fig, sym, ohlc, view="1Y", mode="Candles", intraday=False):
                       newshape=dict(line=dict(color="#7c3aed", width=2), fillcolor="rgba(124,58,237,0.08)"))
     lock_chart_zoom(fig)
     # toolbar (line, rectangle, undo, redo, delete, erase), no scroll zoom: set by the component (index.html)
-    out = _chart(spec=fig.to_json(), ohlc=ohlc, view=view, mode=mode, intraday=intraday, key=f"chart_{sym}",
+    out = _chart(spec=fig.to_json(), ohlc=ohlc, view=view, intraday=intraday, key=f"chart_{sym}",
                  default=None)
     if out and out.get("t") != st.session_state.get(f"_drawn_{sym}"):
         st.session_state[f"_drawn_{sym}"] = out["t"]
-        if out.get("mode") and out["mode"] != mode:
-            st.session_state["chart_mode"] = out["mode"]
         if out.get("view") and out["view"] != view:
             st.session_state[f"chart_view_{sym}"] = out["view"]
             if intraday or out["view"] in INTRADAY:          # other data: redraw the chart (its fragment only)
