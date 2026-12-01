@@ -36,13 +36,12 @@ held_v = sum(pos[s] * px[s] for s in pos)
 cash = equity - held_v
 led = {"version": 4, "day": (d - pd.Timedelta(days=7)).date().isoformat(),
        "halves": {"rs_short": {"shares": dict(pos), "cash": cash, "value": equity,
-                               "tags": sorted(pos), "rebalanced": True}},
-       "rebound": []}
+                               "tags": sorted(pos), "rebalanced": True}}}
 
 def plan_with(inp, **k):
     return sleeves.plan(d, pos, equity, px, ledger=copy.deepcopy(led), inp=inp, rebalance=True, **k)
 
-# --- unknown flag: hold, no rebalance, sleeve state unchanged ---
+# --- unknown flag: hold, no rebalance ---
 known = inp0["regime_known"].copy()
 known.loc[d] = False
 inp_unk = {**inp0, "regime_known": known}
@@ -63,14 +62,12 @@ held_after = (i_unk["ledger"]["halves"]["rs_short"]["shares"] if i_unk.get("ledg
 check(traded is False and not sides,
       "missing Regime_On: no rebalance (no BUY/SELL), even if the filled regime series says on",
       (traded, sorted(sides), log[-300:]))
-check("REGIME UNKNOWN" in log and "main book held" in log,
+check("REGIME UNKNOWN" in log and "book held" in log,
       "missing Regime_On is logged clearly", log)
 # Ledger keeps the same names/shares (hold). Allow tiny float rounding on copy.
 check(set(held_after) == set(pos) and all(round(float(held_after[s]), 4) == round(pos[s], 4) for s in pos),
       "missing Regime_On: holdings unchanged (no bad state, no silent halve or buy-up)",
       (held_after, pos))
-check((i_unk["ledger"].get("rebound") or []) == (led.get("rebound") or []),
-      "missing Regime_On: sleeve list unchanged", i_unk["ledger"].get("rebound"))
 check(i_unk["ledger"].get("halves", {}).get("rs_short", {}).get("rebalanced") is False,
       "missing Regime_On: ledger is not marked rebalanced")
 

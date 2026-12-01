@@ -31,26 +31,14 @@ pd.DataFrame([{"Symbol": "AAA", "Side": "BUY", "Status": "FILLED", "As_Of": "202
 day, side = last_rebalance(log)
 check("last rebalance = the latest Friday As_Of (+ a later Monday trade); staged rows ignored",
       day == pd.Timestamp("2026-10-30") and side == {"AAA": "Buy Oct 30", "BBB": "Sell Oct 30", "DDD": "Buy Nov 2"}, (day, side))
-# Next decision preview: sleeves.plan(rebalance=True) on a weekday = the Friday main book (real data, no orders).
-# rebalance_inputs marks today as a Friday, which can also flip the sleeve trigger mid-week; the Strategy tab
-# preview (filter_sleeve_preview) must drop those sleeve names unless the live Friday trigger is on.
+# Next decision preview: sleeves.plan(rebalance=True) on a weekday = the Friday book (real data, no orders)
 import sleeves  # noqa: E402
-from dashboard.details import last_decision as ld  # noqa: E402
-from sector_mapping import symbol_sector as _ss  # noqa: E402
 d, inp = sleeves.rebalance_inputs()
 o, info = sleeves.plan(d, {}, 100000.0, {}, inp=inp, rebalance=True)
-fo, finfo = ld.filter_sleeve_preview(o, info, d)
-buys = fo[fo["Side"] == "BUY"]["Symbol"].tolist() if fo is not None and len(fo) else []
-rebound = list(finfo.get("rebound") or [])
-live_on = ld.sleeve_trigger_on(d)
-check("rebalance preview: up to 10 main-book buys, max 4 per sector",
-      0 < len(buys) <= 10
-      and pd.Series([_ss.get(x) for x in buys]).value_counts().max() <= 4
-      and not (set(rebound) - set(buys)),
-      {"buys": buys, "rebound": rebound, "sleeve_on": live_on})
-check("preview has no sleeve buys when the live trigger is off",
-      live_on or (rebound == [] and not set(info.get("rebound") or []) & set(buys)),
-      {"live_on": live_on, "plan_rebound": info.get("rebound"), "preview_rebound": rebound, "buys": buys})
+buys = o[o["Side"] == "BUY"]["Symbol"].tolist()
+from sector_mapping import symbol_sector as _ss  # noqa: E402
+check("rebalance preview: up to 10 buys, max 4 per sector", 0 < len(buys) <= 10
+      and pd.Series([_ss.get(x) for x in buys]).value_counts().max() <= 4, buys)
 check("rebalance preview leaves the live inputs alone", not bool(sleeves.inputs()["weekly"].get(d, False)) or d.weekday() == 4)
 
 # ---------------------------------------------------------------- decision_ranks round trip (temp file, real saved data)

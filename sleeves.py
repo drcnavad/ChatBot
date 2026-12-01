@@ -36,12 +36,6 @@ HALVES = ("rs_short",)
 STRATEGY = {"rs_short": "Short-term relative strength, skip stretched buys"}   # Fri Nov 6, 2026 (Chirag)
 LABEL = STRATEGY
 VERSION = 4
-# Tech rebound sleeve (Chirag, Nov 26, 2026; live from the Fri Nov 27, 2026 decision): backtest_engine.WINNER["tech_rebound"].
-# Its stocks sit in the rs_short half (same ledger shares and cash, so reconcile / do_not_sell / earnings stop / 9 AM
-# rests are unchanged); the ledger's "rebound" list names them so the main book never absorbs them (finalize_book's held
-# names) and the next Friday re-decides them. Only the cash the QQQ filter leaves idle is used.
-REBOUND_KEY = "rebound"
-REBOUND_CANDIDATES = 15     # ranked Technology names looked at to fill the sleeve's slots (blocked ones are skipped); also priced
 CT = ZoneInfo("America/Chicago")
 
 def config():
@@ -94,8 +88,7 @@ def targets(h, inp=None):
     if key not in _TARGETS:
         if "held" not in inp:                             # live holdings: a held stretched pick is kept (cool_buys)
             led = load_ledger()
-            inp["held"] = (set((led or {}).get("halves", {}).get(h, {}).get("shares", {}))
-                           - rebound_prev(led))      # tech rebound sleeve names are not the main book's holdings
+            inp["held"] = set((led or {}).get("halves", {}).get(h, {}).get("shares", {}))
         _TARGETS[key] = ft.strategy_targets(_cfg(h), inp)
     return _TARGETS[key]
 
@@ -243,7 +236,7 @@ def _display_inp(inp, led):
     """Copy of strategy inputs with 'held' taken from `led` (display / preview only; does not mutate the live cache)."""
     out = dict(inp or inputs())
     shares = set(((led or {}).get("halves") or {}).get(HALVES[0], {}).get("shares") or {})
-    out["held"] = shares - rebound_prev(led)
+    out["held"] = shares
     return out
 
 
@@ -346,19 +339,6 @@ def write_strategy_picks(day, path=None, inp=None, led=None):
     _, p_inp = rebalance_inputs(d, inp)
     pw = half_weights(HALVES[0], d, p_inp)
     pw = pw[pw > 0]
-    try:  # display only: add the tech rebound sleeve's preview names (never breaks this write or trading)
-        px = {s: float(close.at[d, s]) for s in close.columns if d in close.index and _num(close.at[d, s])}
-        # Live weekly calendar (inp), not p_inp: rebalance_inputs marks today as a Friday, which would
-        # turn the sleeve on mid-week. The live trigger only changes on a real Friday.
-        sl, _note = rebound_targets(
-            d, inp, {s: float(pw.get(s) or 0.0) for s in pw.index},
-            prev=rebound_prev(led), px=px, held=held)
-        if sl:
-            pw = pw.copy()
-            for s, w in sl.items():
-                pw[s] = float(w)
-    except Exception:
-        pass
     reg = inp.get("regime")
     regime_on = int(bool(reg.get(d, False))) if reg is not None else 0
     symbols = list(dict.fromkeys(list(led_w) + list(pw.index)))
@@ -637,55 +617,7 @@ def regime_flag_known(d, inp):
         pass
     return bool(v)
 
-def rebound_config():
-    """backtest_engine.WINNER['tech_rebound'] (dict) or None (sleeve off)."""
-    import backtest_engine as be
-    c = be.WINNER.get("tech_rebound")
-    return dict(c) if c else None
-
-def rebound_prev(led):
-    """The tech rebound sleeve's symbols in the saved ledger (empty set when none / no ledger)."""
-    return {str(x).upper() for x in ((led or {}).get(REBOUND_KEY) or [])}
-
-def rebound_targets(d, inp, main_tw, prev=(), px=None, blocked=None, held=()):
-    """({symbol: weight of the half}, note) for the tech rebound sleeve on decision day d - forward_test's own trigger
-    (rebound_trigger), picks (rebound_names) and slot (rebound_slot). Not on: ({}, why). New names need a price and no
-    block (do_not_buy / manual block / earnings / earnings-stop); a name the sleeve already holds is kept."""
-    import forward_test as ft
-    cfg = rebound_config()
-    if not cfg:
-        return {}, "off (WINNER['tech_rebound'] not set)"
-    d = pd.Timestamp(d).normalize()
-    on = ft.rebound_trigger(inp, arm=cfg["arm"], ma=cfg["ma"])
-    if not bool(on.get(d, False)):
-        return {}, "trigger not on"
-    n = int(cfg["n"])
-    main = {s for s, w in (main_tw or {}).items() if w > 0}
-    prev, held, blocked, px = set(prev or ()), set(held or ()), dict(blocked or {}), dict(px or {})
-    cands = ft.rebound_names(inp, d, exclude=main, n=REBOUND_CANDIDATES, sectors=tuple(cfg["sectors"]), held=prev & held)
-    stretch = inp.get("stretched_live") if inp is not None else None
-    stretch_d = stretch.loc[d] if stretch is not None and d in getattr(stretch, "index", []) else None
-    picks = []
-    for s in cands:
-        if len(picks) >= n:
-            break
-        mine = s in prev and s in held
-        if not mine and (s in blocked or not _num(px.get(s))):
-            continue
-        # Same 15%-above-20-day block as the main book: a new sleeve buy that is stretched
-        # is skipped and the next eligible name fills the slot; a held sleeve name is kept.
-        if not mine and stretch_d is not None and bool(stretch_d.get(s, False)):
-            continue
-        picks.append(s)
-    invested = float(ft.PIN.get("invested") or 0.99)
-    slot = ft.rebound_slot(sum(w for w in (main_tw or {}).values() if w > 0), n=n, max_weight=float(cfg["max_weight"]),
-                           invested=invested)
-    if not picks or slot <= 0:
-        return {}, "on, but no eligible pick or no idle cash"
-    return {s: slot for s in picks}, f"on: {len(picks)} x {slot:.2%}"
-
-def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_value, rebalance=False,
-              rebound_prev_names=(), rebound_out=None):
+def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_value, rebalance=False):
     """One sizing rule on a trade day: finalize_book (equal weight invested/n, then the 15% per-stock cap).
     Exits leave the book. Off-day: holds keep shares. No fill_idle / scale-adds / renormalize."""
     import forward_test as ft
@@ -696,7 +628,7 @@ def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_v
         import backtest_engine as be
         if be.WINNER.get("use_regime") and not regime_flag_known(d, inp):
             print("  REGIME UNKNOWN: Regime_On is missing for this decision day — "
-                  "main book held (no rebalance), sleeve unchanged. The next Friday with a "
+                  "book held (no rebalance). The next Friday with a "
                   "known flag will trade, including a buy-back if the regime is on.")
             trade_today = False
     held_v = {s: q * (_num(px.get(s)) or 0.0) for s, q in st["shares"].items()}
@@ -722,21 +654,10 @@ def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_v
     if trade_today:
         n_picks = int((_cfg(h).get("select") or {}).get("n") or ft.PIN.get("n") or 10)
         invested = float(ft.PIN.get("invested") or 0.99) * regime_scale(d, inp)   # QQQ below its 200-day: half invested
-        held_set = {s for s in names if hw[s] > 0} - set(rebound_prev_names or ())   # sleeve names: not the main book's
+        held_set = {s for s in names if hw[s] > 0}
         skipped = []
         tw = replace_blocked_new_slots(h, d, list(tw), held_set, blocked, px, inp, n_picks, invested,
                                        skipped_out=skipped)
-        if rebound_out is not None:              # tech rebound sleeve: fail safe - an error skips the sleeve only
-            try:
-                sl, note = rebound_targets(d, inp, tw, prev=rebound_prev_names, px=px, blocked=blocked,
-                                           held={s for s in names if hw[s] > 0})
-                sl = {s: w for s, w in sl.items() if s not in tw}
-                tw.update(sl)
-                rebound_out.update(sl)
-                print(f"  Tech rebound sleeve: {note}" + (f" -> {', '.join(sorted(sl))}" if sl else ""))
-            except Exception as e:
-                rebound_out.clear()
-                print(f"  TECH REBOUND SLEEVE SKIPPED (error, main book unchanged): {type(e).__name__}: {e}")
     tg = pd.DataFrame({"Symbol": list(tw), "Weight": [tw[s] for s in tw], "Price": [px.get(s) for s in tw]})
     stat = {s: ("hold" if s in st["shares"] else "add") for s in tw}
     o = pt.build_orders(tg, value, st["shares"], px, min_value=min_value, fractional=fractional, statuses=stat,
@@ -762,12 +683,6 @@ def plan(day, positions, equity, prices, no_buy=None, no_sell=None, fractional=T
     for h in HALVES:                                        # a target / refill candidate with no live price: the saved close
         cands = set(half_weights(h, d, inp).pipe(lambda x: x[x > 0]).index)
         cands |= set(ranking(h, d, inp).index[:exit_rank(h)])   # replacement candidates down to rank 20 are priced too
-        try:                                                # tech rebound sleeve candidates need a price too (never breaks the plan)
-            if h == HALVES[0] and rebound_config():
-                import forward_test as ft
-                cands |= set(ft.rebound_names(inp, d, n=REBOUND_CANDIDATES, sectors=tuple(rebound_config()["sectors"])))
-        except Exception:
-            pass
         for s in sorted(cands):
             if s in close.columns and d in close.index and _num(close.at[d, s]):
                 px[s] = float(close.at[d, s])  # decision bar (11:00 AM CT early close / 2:30 PM CT), not a later quote
@@ -786,14 +701,11 @@ def plan(day, positions, equity, prices, no_buy=None, no_sell=None, fractional=T
         for h in HALVES:
             values[h] += unowned_mv * float(shares.get(h, 0.0) or 0.0)
     parts, tgts, traded, skipped = {}, {}, {}, []
-    reb_prev = rebound_prev(led) if not init else set()
-    reb_new = {}
     for h in HALVES:
         if values[h] <= 0:
             raise ValueError(f"the {LABEL[h]} half is worth ${values[h]:,.2f} - refusing to size its orders")
-        parts[h], tgts[h], traded[h], skipped_h = half_plan(h, d, state[h], px, values[h], init, inp, no_buy, no_sell, fractional, min_value, rebalance,
-                                                            rebound_prev_names=reb_prev if h == HALVES[0] else (),
-                                                            rebound_out=reb_new if h == HALVES[0] else None)
+        parts[h], tgts[h], traded[h], skipped_h = half_plan(h, d, state[h], px, values[h], init, inp, no_buy, no_sell,
+                                                            fractional, min_value, rebalance)
         skipped.extend(skipped_h)
     # ---- net the halves into one order per symbol
     pos = {str(k).upper(): float(v) for k, v in (positions or {}).items() if float(v or 0) > 0}
@@ -850,9 +762,6 @@ def plan(day, positions, equity, prices, no_buy=None, no_sell=None, fractional=T
         new["halves"][h] = {"shares": {s: round(q, 4) for s, q in sorted(half_sh[h].items())},
                             "tags": sorted(half_sh[h]), "cash": round(values[h] - hv, 2), "value": round(values[h], 2),
                             "rebalanced": bool(traded[h])}
-    kept = set(half_sh[HALVES[0]])
-    new[REBOUND_KEY] = sorted(s for s in (reb_new if traded[HALVES[0]] else reb_prev) if s in kept)
-    info.update(rebound=list(new[REBOUND_KEY]))
     info.update(day=d.date().isoformat(), values=values, targets=tgts, traded=traded, unowned=unowned, ledger=new,
                 orders=orders, half_orders=parts, half_shares=half_sh, transfers=[], skipped=skipped)
     return orders, info
@@ -882,8 +791,6 @@ def summary_text(info):
     gone = sorted(set(info.get("unowned") or {}) - kept)
     if gone:
         t += "; sold (not a target): " + ", ".join(gone)
-    if info.get("rebound"):
-        t += "; tech rebound sleeve: " + ", ".join(info["rebound"])
     if abs(info.get("residual", 0.0)) >= 1:
         t += f"; ${info['residual']:,.2f} not explained by the ledger split pro rata"
     return t

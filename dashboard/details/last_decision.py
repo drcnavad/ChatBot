@@ -15,70 +15,6 @@ from dashboard.page import open_symbol
 from dashboard.style import BAD, GOOD, INK, table, toned
 
 RANK_LAST, RANK_NEXT, NEXT = "Rank at last decision", "Rank at next decision (preview)", "Next decision (preview)"
-SLEEVE_WHY = "Tech rebound sleeve (only if QQQ above 10-day avg at Friday decision)"
-
-
-def sleeve_trigger_on(day, inp=None):
-    """True when the live Friday calendar has the tech rebound sleeve on for `day`.
-    Mid-week carries the last Friday's state. Never uses a preview inp that marks today as a Friday."""
-    import sleeves as sl
-    import forward_test as ft
-    cfg = sl.rebound_config()
-    if not cfg:
-        return False
-    base = sl.inputs()
-    d = pd.Timestamp(day).normalize()
-    on = ft.rebound_trigger(base, arm=cfg["arm"], ma=cfg["ma"])
-    if d in on.index:
-        return bool(on.loc[d])
-    earlier = on.index[on.index <= d]
-    return bool(on.loc[earlier[-1]]) if len(earlier) else False
-
-
-def filter_sleeve_preview(orders, info, day):
-    """Drop tech-sleeve-only names from a Friday preview unless the live trigger is on for `day`.
-    Display only: does not call or change plan()."""
-    import sleeves as sl
-    info = dict(info or {})
-    names = [str(s).upper() for s in (info.get("rebound") or [])]
-    on = sleeve_trigger_on(day)
-    info["sleeve_on"] = on
-    if on:
-        info["rebound"] = names
-        return orders, info
-    drop = set(names)
-    if drop and orders is not None and len(orders) and "Symbol" in orders.columns:
-        orders = orders[~orders["Symbol"].astype(str).str.upper().isin(drop)].reset_index(drop=True)
-    tgts = dict(info.get("targets") or {})
-    h = sl.HALVES[0]
-    if h in tgts:
-        info["targets"] = {**tgts, h: {s: w for s, w in tgts[h].items() if str(s).upper() not in drop}}
-    info["rebound"] = []
-    return orders, info
-
-
-def sleeve_preview_note(day):
-    """Optional caption under the decisions table: None when there is nothing extra to say."""
-    import sleeves as sl
-    import forward_test as ft
-    cfg = sl.rebound_config()
-    if not cfg:
-        return None
-    inp = sl.inputs()
-    d = pd.Timestamp(day).normalize()
-    if sleeve_trigger_on(d):
-        return ("Rows marked “Tech rebound sleeve…” are idle-cash Technology buys, only if QQQ is above its "
-                "10-day average at the Friday decision.")
-    b = inp.get("bench")
-    if b is None or "QQQ" not in b:
-        return None
-    q = pd.to_numeric(b["QQQ"], errors="coerce").reindex(inp["close"].index).ffill()
-    avg = q.rolling(int(cfg["ma"]), min_periods=int(cfg["ma"])).mean()
-    if d in q.index and d in avg.index and pd.notna(q.loc[d]) and pd.notna(avg.loc[d]) and float(q.loc[d]) > float(avg.loc[d]):
-        return ("The tech rebound sleeve is off until the Friday decision. QQQ is currently above its 10-day average; "
-                "if it still is at Friday's decision, the sleeve would put idle cash into the top 5 eligible Technology "
-                "names. Those names are not listed as buys until then.")
-    return None
 
 
 def _positions(positions):
@@ -96,11 +32,7 @@ def _preview(key, positions_t, prices_t, equity):
     no_buy = {**pt.manual_list("buy"), **pt.earnings_stop_blocked(d.date().isoformat())}
     o, info = sl.plan(d, dict(positions_t), equity, dict(prices_t), no_buy=no_buy, no_sell=pt.manual_list("sell"),
                       inp=inp, rebalance=True)
-    # rebalance_inputs marks today as a Friday so the main book can be previewed; that also lets
-    # rebound_trigger flip on mid-week. The live path only updates the sleeve on a real Friday.
-    o, info = filter_sleeve_preview(o, info, d)
-    return d, o, {"no_buy": no_buy, "targets": info["targets"], "rebound": info.get("rebound") or [],
-                  "sleeve_on": bool(info.get("sleeve_on"))}
+    return d, o, {"no_buy": no_buy, "targets": info["targets"]}
 
 
 def preview(positions, equity):
@@ -148,7 +80,7 @@ def decision_table(positions, equity):
     then = decision_ranks.load(last) if last is not None else None
     then = {} if then is None else dict(zip(then["Symbol"], then[col]))
     now = {s: r for s, (r, _) in sl.live_ranks(inp=inp, all_stocks=True).items()}
-    d, o, info, err = None, None, {"no_buy": {}, "targets": {sl.HALVES[0]: {}}, "rebound": [], "sleeve_on": False}, None
+    d, o, info, err = None, None, {"no_buy": {}, "targets": {sl.HALVES[0]: {}}}, None
     if live:
         try:
             d, o, info = preview(positions, equity)
@@ -169,8 +101,6 @@ def decision_table(positions, equity):
             return ""
         if act == "Sell":
             return "not ranked (score <= 0)" if r is None else f"rank {r}: out of the top 10"
-        if str(s).upper() in {str(x).upper() for x in info.get("rebound") or []}:
-            return SLEEVE_WHY
         if act == "Buy" and str(side.get(s, "")).startswith("Sell"):
             return f"buy back (sold {side[s][5:]}, not held now)"
         if act in ("Buy", "Hold", "Trim", "Add") or s in book:
@@ -267,9 +197,6 @@ def render_last_decision(p):
     st.caption(f"{RANK_NEXT} = ranks at the {now_day:%a %b %-d} close; {NEXT} = a Friday rebalance at that close through "
                "the live plan (top 10 equal ~9.9%, max 4 per sector, no new buys >15% over the 20-day average or within "
                "5 days of earnings, replacements to rank 20). A preview: prices move until Friday.")
-    note = sleeve_preview_note(d if d is not None else now_day)
-    if note:
-        st.caption(note)
     tone = lambda v: GOOD if v in ("Buy", "Add") else BAD if v in ("Sell", "Trim") or str(v).startswith("Trim") or str(v).startswith("Sell") else INK
     sty = toned(toned(t, [NEXT], fn=tone), ["Last week"], fn=lambda v: tone(str(v).split(" ")[0]))
     event = table(sty, fit=True, on_select="rerun", selection_mode="single-row", key="decisions_tbl",

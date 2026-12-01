@@ -116,8 +116,9 @@ SIMPLE = dict(select=PLAIN, earnings=None)                # a plain top-10 strat
 # the live line's config (Fri Nov 6, 2026); the Nov 4 variants below change one knob each
 LIVE_CFG = dict(**{**NOW, "score": "rs_short_63", "sleeve": False}, select=PLAIN, calendar="weekly", cool_buys=True,
                 stretch="stretched_live", group="rs")
-# Tech rebound sleeve (Chirag, Nov 26, 2026): live from the Fri Nov 27, 2026 decision (sleeves.py) and this paper line.
-REBOUND = be.TECH_REBOUND   # the live sleeve's settings (backtest_engine); this paper line follows them
+# Tech rebound sleeve (Chirag, Nov 26, 2026): paper lines only. It was live for the Fri Nov 27, 2026 decision (never bought)
+# and removed from live on Nov 30, 2026 (Chirag: too complex); these settings are the paper lines' own.
+REBOUND = {"n": 5, "arm": 0.15, "ma": 10, "max_weight": 0.15, "sectors": ("Technology",)}
 REBOUND_LINE = "Live rules + tech rebound sleeve"
 REBOUND_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu")   # Nov 26, 2026 (Chirag): the same line rebalanced on another weekday (paper only; live stays Friday)
 STRATEGIES = [
