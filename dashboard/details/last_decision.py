@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from dashboard.page import open_symbol
+from dashboard.settings import STRETCH
 from dashboard.style import BAD, GOOD, INK, table, toned
 
 RANK_LAST, RANK_NEXT, NEXT = "Rank at last decision", "Rank at next decision (preview)", "Next decision (preview)"
@@ -108,7 +109,7 @@ def decision_table(positions, equity):
         if r is None or r > 20:
             return ""
         if bool(stretched.get(s, False)):
-            return "stretched: >15% over its 20-day average"
+            return f"stretched: >{STRETCH}"
         if bool(soon.get(s, False)):
             return "earnings within 5 days"
         if n_sec.get(symbol_sector.get(s), 0) >= 4:
@@ -195,7 +196,7 @@ def render_last_decision(p):
     else:
         st.caption("No rebalance yet.")
     st.caption(f"{RANK_NEXT} = ranks at the {now_day:%a %b %-d} close; {NEXT} = a Friday rebalance at that close through "
-               "the live plan (top 10 equal ~9.9%, max 4 per sector, no new buys >15% over the 20-day average or within "
+               f"the live plan (top 10 equal ~9.9%, 99% invested, max 4 per sector, no new buys >{STRETCH} or within "
                "5 days of earnings, replacements to rank 20). A preview: prices move until Friday.")
     tone = lambda v: GOOD if v in ("Buy", "Add") else BAD if v in ("Sell", "Trim") or str(v).startswith("Trim") or str(v).startswith("Sell") else INK
     sty = toned(toned(t, [NEXT], fn=tone), ["Last week"], fn=lambda v: tone(str(v).split(" ")[0]))

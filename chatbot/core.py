@@ -138,7 +138,8 @@ def _strategy_text():
     dnb = ", ".join(sorted(str(x).upper() for x in sm.do_not_buy)) or "(empty)"
     return (
         "**Live: Short-term relative strength, skip stretched buys** (from Fri Nov 6, 2026) — one sleeve = the whole account.\n"
-        "- A stock more than **15% above its 20-day average** is not newly bought (held ones kept); the next ranks fill in.\n"
+        "- A stock more than **15% above its 10-day average** is not newly bought (held ones kept); the next ranks fill in.\n"
+        "- No QQQ market filter (removed Nov 30, 2026): always ~99% invested.\n"
         "- Score: relative strength over 10/21/63 days, the **63-day counted double** (from Fri Nov 6, 2026).\n"
         "- Top **10** stocks (at most **4 per sector**), **equal weight**: each targets `(equity × 0.99) / 10` (~9.9%). No per-name weight cap; no defensive sleeve.\n"
         "- **Friday 2:30 PM CT**: full rebalance. No Mon–Thu trades (Nov 4, 2026).\n"

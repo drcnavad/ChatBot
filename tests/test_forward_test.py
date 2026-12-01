@@ -773,7 +773,7 @@ check("Worst news: strategy_targets news branch does not consult earnings / soon
       'cfg.get("news")' in _src and "earnings" not in _src.split('cfg.get("news")')[1].split("elif")[0])
 
 
-check("strategy_inputs: regime_known = the days signal_analysis has a Regime_On value", bool(inp["regime_known"].any()))
+check("strategy_inputs: the paper lines' QQQ filter comes from signal_analysis Regime_On", inp["regime"].dtype == bool and len(inp["regime"]))
 
 print(f"\n{len(FAIL)} failed" if FAIL else "\nFORWARD TEST OK")
 sys.exit(1 if FAIL else 0)

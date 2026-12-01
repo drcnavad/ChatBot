@@ -45,6 +45,9 @@ SIG_COLS = ["Date", "Symbol", "Close", "ma_50", "ma_10", "ma_30", "ma_100", "ma_
 # The paper strategies' base selection = the live WINNER of Oct 15, 2026 (pinned when live moved to the monthly low-volatility
 # rules on Oct 16): no sector limit, no rank gate, earnings rule E5. Oct 21, 2026: equal weight everywhere (1/n each).
 PIN = {"n": 10, "sector_cap": 1.0, "max_pick_rank": None, "cap_soft": False, "sleeve": ()}
+# The paper lines' soft QQQ filter (pinned; live dropped it Nov 30, 2026): on a rebalance with QQQ at or below its
+# 200-day average (signal_analysis Regime_On = 0) every weight is x REGIME_SCALE. A line with "regime": None has none.
+REGIME_SCALE = 0.5
 EARN_DAYS = 5
 BAND = be.WINNER.get("rebalance_band") or 0.0   # a holding within 1 point of its new target is not traded (live band)
 WEEKS_TO_WIN = 12
@@ -107,9 +110,11 @@ NOW = dict(score="rs", midweek={"enter_top": None, "exit_below": None, "days": M
            never_buy=True)
 EQ = PLAIN                                                # (equal weight is now the only sizing)
 SIMPLE = dict(select=PLAIN, earnings=None)                # a plain top-10 strategy: no rank-20 limit, no earnings skip
-# the live line's config (Fri Nov 6, 2026); the Nov 4 variants below change one knob each
+# the live line's config: from Fri Dec 4, 2026 (Chirag, Nov 30) no QQQ filter and the 10-day stretch rule
 LIVE_CFG = dict(**{**NOW, "score": "rs_short_63", "sleeve": False}, select=PLAIN, calendar="weekly", cool_buys=True,
-                stretch="stretched_live", group="rs")
+                stretch="stretched_live", regime=None, group="rs")
+# the live line as it was through Nov 30, 2026 (QQQ half-cash filter, 20-day stretch): the Nov 4 variants below keep it
+LIVE_CFG_NOV30 = {**LIVE_CFG, "stretch": "stretched_live20", "regime": "regime"}
 STRATEGIES = [
     dict(name="Half tech half strength, max 4 per sector", select=PLAIN, earnings=None, group="blend",
          rule="Half technical score, half relative strength, top 10, Friday rebalance and Mon-Thu checks, with two "
@@ -226,15 +231,16 @@ STRATEGIES = [
          rule="Nov 4, 2026 (Chirag): the line above, and a stock more than 8% above its 20-day average "
               "is not newly bought (a held one is kept); the next ranks fill the 10 slots."),
     dict(name=LIVE_COOL, **LIVE_CFG,
-         rule="Live from Fri Nov 6, 2026 (Chirag): Short-term relative strength over 10/21/63 days with the 63-day counted double, top 10 equal weight (max 4 per sector), Fridays only; a stock "
-              "more than 15% (8% until Nov 4, 2026) above its 20-day average is not newly bought (a held one in the top 10 is kept); the next "
-              "ranks fill the 10 slots. do_not_buy never bought."),
-    dict(name="Live, score-weighted", **LIVE_CFG, score_weight=True,
-         rule="Nov 4, 2026 (Chirag): the live line (63-day heavy), but each Friday the 10 picks are weighted by their score instead of equally."),
-    dict(name="Live, 8 stocks", **{**LIVE_CFG, "select": {**PLAIN, "n": 8}},
-         rule="Nov 4, 2026 (Chirag): the live line (63-day heavy) with 8 stocks (max 3 per sector) instead of 10."),
-    dict(name="Live until Nov 5 (10/21/63 equal)", **{**LIVE_CFG, "score": "rs_short"},
-         rule="Nov 4, 2026 (Chirag): the live line as it was through Thu Nov 5 - 10/21/63-day relative strength weighted equally."),
+         rule="Live from Fri Nov 6, 2026 (Chirag): Short-term relative strength over 10/21/63 days with the 63-day counted double, top 10 equal weight (max 4 per sector), "
+              "99% invested whatever QQQ does, Fridays only; a stock more than 15% above its 10-day average is not newly bought (a held one in the top 10 is kept); "
+              "the next ranks fill the 10 slots. do_not_buy never bought. Nov 30, 2026 (Chirag): the QQQ half-cash filter removed and the "
+              "stretch rule moved from the 20-day to the 10-day average; this line was replayed from Oct 29 with these rules."),
+    dict(name="Live, score-weighted", **LIVE_CFG_NOV30, score_weight=True,
+         rule="Nov 4, 2026 (Chirag): the live line as of Nov 30 (63-day heavy, 20-day stretch, half cash when QQQ is below its 200-day), but each Friday the 10 picks are weighted by their score instead of equally."),
+    dict(name="Live, 8 stocks", **{**LIVE_CFG_NOV30, "select": {**PLAIN, "n": 8}},
+         rule="Nov 4, 2026 (Chirag): the live line as of Nov 30 (63-day heavy, 20-day stretch, half cash when QQQ is below its 200-day) with 8 stocks (max 3 per sector) instead of 10."),
+    dict(name="Live until Nov 5 (10/21/63 equal)", **{**LIVE_CFG_NOV30, "score": "rs_short"},
+         rule="Nov 4, 2026 (Chirag): the live line as it was through Thu Nov 5 - 10/21/63-day relative strength weighted equally (20-day stretch, half cash when QQQ is below its 200-day)."),
     dict(name="Half relative strength, half buy the dip", blend=(LIVE_NOW, "Buy the dip"), group="combo",
          rule="Nov 4, 2026 (Chirag): 50% Short-term relative strength + 50% Buy the dip, each half follows its own line."),
     dict(name="Half relative strength, half worst sectors", blend=(LIVE_NOW, "Best stocks in worst sectors (2 months)"),
@@ -558,7 +564,7 @@ def atr_stop_targets(inp, k=3.0, after=None, arm_days=None, gap_open=False, exit
     rank (30) is swapped for the best non-held stock in the top exit_to_top (same weight, earnings rule) and only sold to
     cash when none is left. Default "winner" = the pinned EXIT_TO_TOP (10); pass None for cash-until-Friday.
     Returns (raw weights, open-sale prices)."""
-    W, args = be.WINNER, {**be.winner_rank_args(inp["regime"]), **PIN, "sleeve": ()}   # pinned Oct 2 rules
+    W, args = be.WINNER, {**be.winner_rank_args(inp["regime"], REGIME_SCALE), **PIN, "sleeve": ()}   # pinned Oct 2 rules
     if exit_to_top == "winner":
         exit_to_top = EXIT_TO_TOP                         # pinned mid-week rules (MIDWEEK / EXIT_BELOW / EXIT_TO_TOP)
     score, elig, vol, tb = inp["scores"]["live"], inp["eligible"], inp["vol"], inp["scores"]["rs"]
@@ -690,8 +696,7 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     by_etf = lambda x: pd.DataFrame({s: x[etf_of[s]] if etf_of[s] in x else np.nan for s in cols}, index=dates)
     bx = bar_features(forward_bars() if bars is None else bars, dates, cols)
     quant, vol, up = quant_score(f, bx["vwap_ratio"]), be.volatility(c), c > f["ma_200"]
-    regime_raw = sig.groupby("Date")["Regime_On"].first().reindex(dates)
-    regime = regime_raw.fillna(0).astype(bool)
+    regime = sig.groupby("Date")["Regime_On"].first().reindex(dates).fillna(0).astype(bool)   # the paper lines' QQQ filter
     weekly = be.weekly_rebalance_days(dates, live=True)
     ret = lambda n: c / c.shift(n) - 1
     rs_w = lambda w: (be.relative_strength(pd.concat([c, b], axis=1), list(cols), eligible_w=eligible, windows=w)
@@ -705,7 +710,9 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     hot2 = top2.reindex(columns=sect.to_numpy(), fill_value=False).set_axis(cols, axis=1).astype(bool)
     ma20 = c / c.rolling(20).mean()
     stretched = ma20.gt(1.08)                   # Nov 4: close more than 8% over its 20-day average (the comparison lines)
-    stretched_live = ma20.gt(1.15)              # live (LIVE_COOL) from Nov 4, 2026 (Chirag t285s1180): more than 15%
+    stretched_live20 = ma20.gt(1.15)            # the live rule Nov 4 - Nov 30, 2026: more than 15% over the 20-day average
+    # live (LIVE_COOL) from Fri Dec 4, 2026 (Chirag, Nov 30): more than WINNER stretch_max (15%) over the stretch_ma (10) day average
+    stretched_live = (c / c.rolling(int(be.WINNER.get("stretch_ma", 10))).mean()).gt(1 + float(be.WINNER.get("stretch_max", 0.15)))
     scores = {
         "live": live,
         # "now" stays the old pipeline low-vol score so paper lines that still read it do not jump to live RS
@@ -755,7 +762,7 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     qqq = b["QQQ"] if "QQQ" in b else pd.Series(np.nan, index=dates)
     # bottom-45 news universe (reconstructed): same order as run_all.news_order on the live RS/score blend
     bottom45 = bottom_news_mask(live.where(eligible), n=45)
-    return {"close": c.ffill(), "regime_known": regime_raw.notna(), "stretched": stretched, "stretched_live": stretched_live, "scores": scores, "weights": weights, "eligible": eligible, "vol": vol, "regime": regime,
+    return {"close": c.ffill(), "stretched": stretched, "stretched_live": stretched_live, "stretched_live20": stretched_live20, "scores": scores, "weights": weights, "eligible": eligible, "vol": vol, "regime": regime,
             "bench": b, "up": up, "ma200": f["ma_200"], "ma10": f["ma_10"], "ma30": f["ma_30"], "ma50": f["ma_50"],
             "qqq50": (qqq > qqq.rolling(50).mean()).reindex(dates).fillna(False),
             "weekly": weekly, "live_cal": be.winner_rebalance_days(dates, live=True), "earnings": earnings, "atr": atr,
@@ -880,10 +887,13 @@ def strategy_targets(cfg, inp):
         cal, tb = cfg.get("calendar", "mwf"), cfg.get("tiebreak", "rs")
         below, top = cfg.get("exit", (EXIT_BELOW, EXIT_TO_TOP))
         sleeve = list(be.sector_mapping.defensive) if cfg.get("sleeve") else ()     # C6 rules: no sleeve
+        rk = cfg.get("regime", "regime")                       # None: no QQQ filter (the live line)
+        reg = inp[rk] if rk else None
         tgt, _ = be.winner_targets(inp["scores"][cfg.get("score", "live")], inp["eligible"], inp["vol"],
-                                   inp[cfg.get("regime", "regime")], inp["weekly" if cal == "mwf" else cal],
+                                   reg, inp["weekly" if cal == "mwf" else cal],
                                    tiebreak_w=inp["scores"].get(tb), midweek=cfg.get("midweek", MIDWEEK) if cal == "mwf" else False,
-                                   selection={**PIN, **(cfg.get("select") or {}), "sleeve": sleeve},
+                                   selection={**PIN, "regime": reg, "regime_scale": REGIME_SCALE if reg is not None else None,
+                                              **(cfg.get("select") or {}), "sleeve": sleeve},
                                    earnings_block_days=cfg.get("earnings", EARN_DAYS), earnings=inp["earnings"],
                                    exit_all_below=below, exit_to_top=top,
                                    never_buy=be.sector_mapping.do_not_buy if cfg.get("never_buy") else ())

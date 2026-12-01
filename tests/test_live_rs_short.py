@@ -53,13 +53,8 @@ forced = [s for s in sm.defensive if s in w.index and float(w[s]) > 0]
 # a defensive name may still appear if it ranks in the top 10 on its own
 top = set(sleeves.ranking("rs_short", _d, preview_inp).index[:20])
 check(all(s in top for s in forced), "defensive names in targets only if they rank top 10 (or fill a stretched pick)", forced)
-inv = 0.99 * sleeves.regime_scale(_d, preview_inp)                  # QQQ at/below its 200-day on the rebalance: 49.5%
-check(len(w[w > 0]) <= 10 and abs(float(w[w > 0].sum()) - inv) < 0.02,
-      f"at most 10 targets, ~{inv:.1%} invested (99% x the QQQ regime)", (len(w[w > 0]), float(w[w > 0].sum())))
-check(sleeves.regime_scale(d, {"regime": pd.Series({d: True})}) == 1.0
-      and sleeves.regime_scale(d, {"regime": pd.Series({d: False})}) == 0.5
-      and sleeves.regime_scale(d, {"regime": pd.Series(dtype=bool)}) == 0.5,
-      "regime_scale: 1 when QQQ is above its 200-day, 0.5 at/below it or with no data")
+check(len(w[w > 0]) <= 10 and abs(float(w[w > 0].sum()) - 0.99) < 0.02,
+      "at most 10 targets, ~99% invested whatever QQQ does (no half-cash mode from Dec 4, 2026)", (len(w[w > 0]), float(w[w > 0].sum())))
 # A midweek first-run plan re-finalizes the carried Friday book; the next-Friday preview starts from a
 # fresh winner_targets row, so membership can differ. Buys must follow the plan's own targets, and
 # replace_blocked must be idempotent on that Friday preview (live and FT share finalize_book).

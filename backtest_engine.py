@@ -74,11 +74,14 @@ WINNER = {
     # Live from Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027): 100% "Short-term relative strength, skip stretched
     # buys" (sleeves.py, one sleeve, Reports/sleeve_ledger.json), Friday rebalance only. These fields are the live rules
     # (pipeline Strategy_Score / Strategy_Rank, the trade step, and the dashboard).
-    "n": 10,                # top 10 equal weight (~9.9% each at 99% invested; 4.95% when the QQQ filter is off)
+    "n": 10,                # top 10 equal weight (~9.9% each, 99% invested, whatever QQQ does)
     "score": "rs_short",    # 10/21/63-day relative strength, 63-day counted twice (RS_SHORT_WINDOWS)
-    "use_regime": True,     # soft market regime (below)
-    "regime_symbol": "QQQ", # regime is on while QQQ closes above its 200-day average
-    "regime_scale": 0.5,    # regime off at a rebalance -> every weight is halved
+    # No market filter live (Chirag, Nov 30, 2026, from Fri Dec 4): the QQQ-below-200-day half-cash mode is gone
+    # (QQQ is mostly tech; the top 10 is often not). regime_symbol only feeds signal_analysis Regime_On, which the
+    # paper lines with their own QQQ filter read (forward_test.REGIME_SCALE).
+    "regime_symbol": "QQQ",
+    "stretch_ma": 10,       # a stock more than stretch_max above its stretch_ma-day average is not newly bought
+    "stretch_max": 0.15,    # (held ones kept). 20-day average until Nov 30, 2026; 10-day from Fri Dec 4 (Chirag)
     "min_score": 0.0,       # only stocks with a score above 0 can be picked
     "sector_cap": 0.4,      # max floor(0.4 x n) per sector = 4 with 10 stocks (replacements too)
     # Equal weight 1/n per stock, then MAX_WEIGHT (15% of equity); leftover cash stays cash.
@@ -130,8 +133,9 @@ def winner_label(n_stocks):
     S, mw = WINNER, WINNER.get("midweek_swap")
     if S.get("halves"):
         return (f"RS-S-U{n_stocks}", "Live: Short-term relative strength, skip stretched buys (from Fri Nov 6, 2026) - "
-                "10/21/63-day relative strength (63-day x2 from Nov 6), top 10 (max 4 per sector) equal weight (~9.9%), Fridays only (no Mon-Thu trades); a stock more than 15% above its 20-day average is not newly bought (held ones kept); blocked picks replaced down to rank 20, "
-                f"soft QQQ regime ({n_stocks} stocks)")
+                "10/21/63-day relative strength (63-day x2 from Nov 6), top 10 (max 4 per sector) equal weight (~9.9%), 99% invested (no QQQ filter from Dec 4), Fridays only (no Mon-Thu trades); "
+                f"a stock more than {S.get('stretch_max', 0.15):.0%} above its {S.get('stretch_ma', 10)}-day average is not newly bought (held ones kept); blocked picks replaced down to rank 20 "
+                f"({n_stocks} stocks)")
     if S.get("score") == "low_vol" and S.get("calendar") == "monthly":
         tag = f"LV-M-U{n_stocks}"
         name = (f"Low volatility in uptrend (monthly): the {S['n']} calmest stocks above their 200-day average, equal weight, "
@@ -166,8 +170,8 @@ def winner_label(n_stocks):
 
 # Live portfolio size: the live weights (signal_analysis / strategy_picks / changes / mid-week check, read by paper_trade.py
 # and the app) are the rule weights x LIVE_INVESTED, each rounded DOWN to a 2-decimal percent (9.87% = 0.0987), so a full
-# portfolio sums to at most 99% and rounding can never push it over 100%. The regime halving is already in the rule weights
-# (a regime-off week targets at most 49.5%). The regression tests use the unscaled rule weights.
+# portfolio sums to at most 99% and rounding can never push it over 100%. A paper line's QQQ halving is already in its
+# rule weights (a regime-off week targets at most 49.5%). The regression tests use the unscaled rule weights.
 LIVE_INVESTED = 0.99
 
 def live_weights(w):
@@ -178,12 +182,14 @@ def winner_max_per_sector():
     """Max names per sector implied by WINNER (same formula as rank_targets)."""
     return max(1, int(np.floor(WINNER["sector_cap"] * WINNER["n"])))
 
-def winner_rank_args(regime):
-    """kwargs for rank_targets() implementing WINNER."""
+def winner_rank_args(regime, regime_scale="winner"):
+    """kwargs for rank_targets() implementing WINNER. The live rules have no market filter (Dec 4, 2026); a ruleset with
+    use_regime / regime_scale (tests/c6_rules.py) or an explicit regime_scale (the paper lines) halves on regime-off days."""
     S = WINNER
-    return dict(n=S["n"], regime=regime if S["use_regime"] else None, min_score=S["min_score"],
-                sector_cap=S["sector_cap"], buffer_rank=S["buffer_rank"],
-                regime_scale=S["regime_scale"] if S["use_regime"] else None,
+    if regime_scale == "winner":
+        regime_scale = S.get("regime_scale") if S.get("use_regime") else None
+    return dict(n=S["n"], regime=regime if regime_scale is not None else None, min_score=S["min_score"],
+                sector_cap=S["sector_cap"], buffer_rank=S["buffer_rank"], regime_scale=regime_scale,
                 max_pick_rank=S.get("max_pick_rank"), cap_soft=bool(S.get("cap_soft")),
                 **(dict(sleeve=list(sector_mapping.defensive)) if S.get("sleeve") else {}))
 
@@ -210,7 +216,8 @@ def rules_version():
     """Rules version stored in signal_analysis.csv (older rows of the same version keep their BUY/SELL/HOLD)."""
     S, mw = WINNER, WINNER.get("midweek_swap")
     if S.get("halves") or S.get("score") in ("rs_short", "rs_short_63"):
-        return "v7-rs-s" + (f"-e{S['earnings_block_days']}" if S.get("earnings_block_days") else "")
+        # v8 from Fri Dec 4, 2026: no QQQ half-cash filter, 10-day stretch rule (v7: Nov 6 - Nov 30)
+        return "v8-rs-s" + (f"-e{S['earnings_block_days']}" if S.get("earnings_block_days") else "")
     if S.get("score") == "low_vol":
         return "v6-lv-" + str(S.get("calendar", "weekly"))
     v = f"v5-x{S.get('midweek_exit_below') or 0}" if mw else "v3"      # v5-x20r10-ns-e5: Mon-Thu exit rule, no swap

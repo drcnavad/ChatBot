@@ -2,13 +2,13 @@
 
 Live from Fri Nov 6, 2026 (Chirag; locked ~12 weeks, to ~Jan 29, 2027): 100% forward_test.py's "Short-term relative
 strength, skip stretched buys" - relative strength over 10/21/63 days (63-day x2 from Nov 6), top 10 equal weight (max 4 per sector), Friday rebalance only (the
-week's last session; no Mon-Thu trades since Nov 4). A stock more than 15% above its 20-day average is not newly bought
-(a held one in the top 10 is kept; held = this ledger). Blocked picks (earnings within 5 days, do_not_buy)
-are replaced by the next eligible, not stretched stock ranked 20 or better. Soft QQQ regime; do_not_sell never sold.
+week's last session; no Mon-Thu trades since Nov 4). A stock more than 15% above its 10-day average (20-day until
+Nov 30, 2026) is not newly bought (a held one in the top 10 is kept; held = this ledger). Blocked picks (earnings within
+5 days, do_not_buy) are replaced by the next eligible, not stretched stock ranked 20 or better. do_not_sell never sold.
 
-Sizing: equal weight (equity × 0.99 × regime) / n per stock, then capped at 15% of equity (backtest_engine.MAX_WEIGHT);
-regime = 0.5 when QQQ closes at or below its 200-day average on the decision day, else 1 (Chirag, Nov 8, 2026).
-Excess over 15% and unfilled slots stay cash.
+Sizing: equal weight (equity × 0.99) / n per stock, then capped at 15% of equity (backtest_engine.MAX_WEIGHT), whatever
+QQQ does (Chirag, Nov 30, 2026: the QQQ-below-200-day half-cash mode is gone from Fri Dec 4). Excess over 15% and
+unfilled slots stay cash.
 
 Ledger (Reports/sleeve_ledger.json, version 4): share count per symbol and cash after the planned trades. Next run
 (reconcile): live positions are matched to the ledger; a position the ledger does not claim is sold (do_not_sell kept);
@@ -339,8 +339,6 @@ def write_strategy_picks(day, path=None, inp=None, led=None):
     _, p_inp = rebalance_inputs(d, inp)
     pw = half_weights(HALVES[0], d, p_inp)
     pw = pw[pw > 0]
-    reg = inp.get("regime")
-    regime_on = int(bool(reg.get(d, False))) if reg is not None else 0
     symbols = list(dict.fromkeys(list(led_w) + list(pw.index)))
     rows = []
     for s in symbols:
@@ -358,7 +356,6 @@ def write_strategy_picks(day, path=None, inp=None, led=None):
             "Last_Decision": last_reb,
             "Preview_For": pd.Timestamp(preview_for).date().isoformat(),
             "Strategy": STRATEGY[HALVES[0]],
-            "Regime_On": regime_on,
             "Symbol": s,
             "Sector": (sm.symbol_sector.get(s, "") if hasattr(sm, "symbol_sector") else ""),
             "Held": 1 if s in held else 0,
@@ -577,46 +574,6 @@ def replace_blocked_new_slots(h, d, names, held, blocked, px, inp, n_picks, inve
                          max_rank=exit_rank(h), sector_cap=sector_cap, max_weight=getattr(be, "MAX_WEIGHT", 0.15),
                          skipped_out=skipped_out)
 
-def regime_scale(d, inp):
-    """Soft QQQ market filter, as the forward test applies it (backtest_engine.rank_targets): WINNER['regime_scale'] (0.5)
-    when QQQ closed at or below its 200-day average on session d (or the day is missing), else 1.0. Live from Nov 13, 2026
-    (Chirag, Nov 8): a regime-off Friday invests 99% x 0.5 = 49.5% (equal slots of 4.95%); the rest stays cash."""
-    import backtest_engine as be
-    W = be.WINNER
-    if not W.get("use_regime") or W.get("regime_scale") is None:
-        return 1.0
-    r = inp.get("regime")
-    on = bool(r.get(pd.Timestamp(d).normalize(), False)) if r is not None else False
-    return 1.0 if on else float(W["regime_scale"])
-
-def regime_flag_known(d, inp):
-    """True when signal_analysis has a Regime_On value for session d (not missing / NaN).
-
-    Missing is not treated as regime-on or regime-off for trading: the live plan holds the
-    current book (see half_plan) until the next decision day with a known flag.
-    """
-    k = None if inp is None else inp.get("regime_known")
-    if k is None:
-        return False
-    d = pd.Timestamp(d).normalize()
-    try:
-        if hasattr(k, "index") and d in k.index:
-            v = k.loc[d]
-        elif hasattr(k, "get"):
-            v = k.get(d, False)
-        else:
-            return False
-    except Exception:
-        return False
-    if v is None:
-        return False
-    try:
-        if v != v:  # NaN
-            return False
-    except Exception:
-        pass
-    return bool(v)
-
 def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_value, rebalance=False):
     """One sizing rule on a trade day: finalize_book (equal weight invested/n, then the 15% per-stock cap).
     Exits leave the book. Off-day: holds keep shares. No fill_idle / scale-adds / renormalize."""
@@ -624,13 +581,6 @@ def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_v
     import paper_trade as pt
     w = half_weights(h, d, inp)  # membership only — weight values are not used for sizing
     trade_today = init or rebalance or half_day(h, d)
-    if trade_today:
-        import backtest_engine as be
-        if be.WINNER.get("use_regime") and not regime_flag_known(d, inp):
-            print("  REGIME UNKNOWN: Regime_On is missing for this decision day — "
-                  "book held (no rebalance). The next Friday with a "
-                  "known flag will trade, including a buy-back if the regime is on.")
-            trade_today = False
     held_v = {s: q * (_num(px.get(s)) or 0.0) for s, q in st["shares"].items()}
     held_w = pd.Series({s: v / value for s, v in held_v.items()}, dtype=float) if value > 0 else pd.Series(dtype=float)
     picks = sorted(w[w > 0].index.tolist())
@@ -653,7 +603,7 @@ def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_v
             blocked.setdefault(s, "no live price")
     if trade_today:
         n_picks = int((_cfg(h).get("select") or {}).get("n") or ft.PIN.get("n") or 10)
-        invested = float(ft.PIN.get("invested") or 0.99) * regime_scale(d, inp)   # QQQ below its 200-day: half invested
+        invested = float(ft.PIN.get("invested") or 0.99)   # 99% invested, whatever QQQ does (Nov 30, 2026)
         held_set = {s for s in names if hw[s] > 0}
         skipped = []
         tw = replace_blocked_new_slots(h, d, list(tw), held_set, blocked, px, inp, n_picks, invested,

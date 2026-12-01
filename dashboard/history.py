@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from dashboard.data import load_benchmarks
-from dashboard.settings import HALVED, REGIME_OFF, sector_etf_for, symbol_sector
+from dashboard.settings import HALVED, REGIME_LIVE_UNTIL, REGIME_OFF, sector_etf_for, symbol_sector
 from dashboard.signals import plain_reason
 
 EVENT_COLS = ["Kind", "Decision", "Fill", "Price", "Reason", "Rank", "Score", "Weight", "Regime_On"]
@@ -75,7 +75,7 @@ def event_hover(e):
     bits = ([f"Rank #{e.Rank:.0f}"] if pd.notna(e.Rank) else []) + ([f"Score {e.Score:.1f}"] if pd.notna(e.Score) else [])
     if bits:
         text += "<br>" + " · ".join(bits)
-    if e.Regime_On == 0:
+    if e.Regime_On == 0 and pd.Timestamp(e.Decision) <= pd.Timestamp(REGIME_LIVE_UNTIL):   # no QQQ filter from Dec 4, 2026
         text += f"<br>Market filter OFF that week ({REGIME_OFF}): positions {HALVED}"
     return text
 

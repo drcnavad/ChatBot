@@ -90,7 +90,7 @@ class Ctx:
             score = inp["scores"]["live"].where(e.rank(axis=1, method="dense", ascending=False).le(3))
         else:
             raise KeyError(key)
-        a = be.winner_rank_args(inp["regime"])
+        a = be.winner_rank_args(inp["regime"], ft.REGIME_SCALE)   # the paper lines keep the QQQ filter
         a.update({**ft.PIN, **(cfg.get("select") or {}), "sleeve": ()})
         a["n"] = 10
         block = (self.e5.copy() if cfg.get("earnings", ft.EARN_DAYS) else

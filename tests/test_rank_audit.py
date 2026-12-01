@@ -82,6 +82,13 @@ if uncovered:
     print(f"Close check: {len(uncovered)} signal dates have no cached bars {uncovered} - rows on those dates cannot be audited from the cache")
 
 SKIPPED = []
+CSV_VER = str(sa["rules_version"].dropna().iloc[-1]) if "rules_version" in sa.columns else be.rules_version()
+# Rows written by the Nov 6 - Nov 30, 2026 live rules (v7) halve every weight on a QQQ-below-200-day Friday; the rules from
+# Dec 4 (v8) never do. The next pipeline run rewrites every row with the current rules.
+HALF_CASH_ROWS = CSV_VER.startswith("v7-")
+# A stock dropped from the list (ROKU, Nov 30, 2026) is still ranked in the saved rows until the next pipeline run: those
+# days were scored on the old universe (its sector ETF in the sector-vs-SPY percentiles) and cannot be recomputed here.
+GONE = sorted(set(sa.loc[sa.Strategy_Rank.notna(), "Symbol"]) - set(sm.tradable_symbols) - set(sm.stock_symbols))
 
 def auditable(D, label):
     """False (with a loud SKIP) when D is newer than bars_daily.
@@ -93,6 +100,12 @@ def auditable(D, label):
     """
     if pd.Timestamp(D).date() > CACHE_MAX:
         msg = f"SKIP {label} {pd.Timestamp(D).date()}: bars_daily ends {CACHE_MAX} (pipeline used live bars)"
+        print("   !! " + msg)
+        SKIPPED.append(msg)
+        return False
+    gone = sorted(sa.loc[(sa.Date == D) & sa.Symbol.isin(GONE) & sa.Strategy_Rank.notna(), "Symbol"])
+    if gone:
+        msg = f"SKIP {label} {pd.Timestamp(D).date()}: ranked {gone}, since removed from the list (next pipeline run rewrites it)"
         print("   !! " + msg)
         SKIPPED.append(msg)
         return False
@@ -231,7 +244,7 @@ def audit(D, compare_col):
             if len(picked) < 10 and s not in picked:
                 picked.append(s); relaxed.append(s)
     w = pd.Series(1 / 10, index=picked)               # equal weights (Oct 21, 2026)
-    if int(day.Regime_On.iloc[0]) == 0:
+    if HALF_CASH_ROWS and int(day.Regime_On.iloc[0]) == 0:   # the QQQ half-cash filter (live until Nov 30, 2026)
         w *= 0.5
     w = np.floor(w * be.LIVE_INVESTED * 10_000) / 10_000     # live weights: x 99%, each rounded down to 0.01%
     actual = t[compare_col].fillna(0)
@@ -316,7 +329,6 @@ if n_reb_audited == 0:
 
 # --- Mid-week checks (live rule: worse than rank 20 sold, refilled from the top 10): the last 3 historical rank-exit days
 #     and this week's Mon/Wed checks. Only when the CSV was written by the current rules (else the next run rewrites it).
-CSV_VER = str(sa["rules_version"].dropna().iloc[-1]) if "rules_version" in sa.columns else be.rules_version()
 MW_RULES = None
 if CSV_VER != be.rules_version():
     print(f"\nskip mid-week audit: CSV rules {CSV_VER} != {be.rules_version()} (next pipeline run rewrites the file)")
