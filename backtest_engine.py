@@ -538,12 +538,12 @@ def refresh_daily_bars(symbols=None, start=LONG_START, data_client=None, overlap
                                           close_buffer_min=close_buffer_min))
     return sorted(touched)
 
-def ensure_long_cache(cache_name=None, start=LONG_START, data_client=None):
+def ensure_long_cache(start=LONG_START, data_client=None):
     """Make sure bars_daily has every TRADABLE + BENCHMARKS + SECTOR_ETFS symbol (append-only).
 
     New symbols are fetched from `start`; existing symbols are left alone here (daily freshness is
     refresh_daily_bars / forward_bars). Returns the symbols that were newly added. Raises when a brand-new
-    symbol cannot be fetched. `cache_name` is accepted for call-site compatibility and ignored.
+    symbol cannot be fetched.
     """
     db.ensure_bars_daily()
     want = list(dict.fromkeys(TRADABLE + BENCHMARKS + SECTOR_ETFS))

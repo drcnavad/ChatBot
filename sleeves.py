@@ -153,7 +153,7 @@ def live_ranks(day=None, inp=None, all_stocks=False):
 
 # ----------------------------------------------------------------------------- ledger
 def load_ledger(path=None):
-    """The v3 ledger, or None (none yet, or the pre-Oct 27 lowvol / sector ledger: the switch run starts fresh)."""
+    """The v3 ledger, or None (none yet, or an older-format ledger: the next run starts fresh)."""
     path = path or LEDGER_JSON
     if not os.path.exists(path):
         return None

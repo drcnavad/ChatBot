@@ -40,15 +40,10 @@ stock_symbols = [
     'QQQ'
 ]
 
-# Your manual overrides for the live Mon-Fri trades and the 9 AM fill check (paper_trade.py), e.g. ['TSLA', 'NVDA'].
+# Your manual overrides for the live Friday trades and the 9 AM fill check (paper_trade.py), e.g. ['TSLA', 'NVDA'].
 # do_not_buy: never bought or topped up (on Friday its slot goes to the next eligible stock, down to rank 20).
 # do_not_sell: never sold or trimmed (at a rebalance too). The earnings-day stop skips it too.
-# SHOP kept (Chirag); Oct 28, 2026 (Chirag): AI names in net debt / bubble risk — VRT (AVGO removed from block same day).
-# Oct 28, 2026 (Chirag): high valuation / AI bubble risk — ALAB, BE.
-# Oct 28, 2026 (Chirag): removed AVGO from do_not_buy (still in universe); TSLA re-blocked same day with LYV.
-# Oct 28, 2026 (Chirag): high valuation, LYV fwd P/E ~91, TSLA fwd P/E ~188.
-# Oct 28, 2026 (Chirag): ALAB and MRVL unblocked (top RS short-term winners).
-# Oct 30, 2026 (Chirag): WULF, SMCI, ORCL dropped from universe (cash-flow screen) — removed from do_not_buy too.
+# SHOP kept (Chirag); LYV blocked Oct 28, 2026 (Chirag): high valuation, fwd P/E ~91.
 do_not_buy = ['PANW', 'SHOP', 'LYV']   # AMD, ARM, BE, TSLA, VRT removed by Chirag Nov 4, 2026
 do_not_sell = []  # APA removed Nov 4, 2026 (Chirag); the list stays for later use
 # Defensive sleeve of Oct 15, 2026 (LMT, NOC, ABBV, KO; PFE dropped Oct 19). Live RS short-term dropped it Oct 29, 2026

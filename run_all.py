@@ -344,7 +344,7 @@ def full_window(now_ct):
         return False, f"{now_ct:%a %b %d} is not a trading day"
     kind = decision_day(now_ct.date())
     if not kind:
-        return False, f"{now_ct:%a %b %d} is not a decision day (no rebalance or mid-week check)"
+        return False, f"{now_ct:%a %b %d} is not a decision day (no rebalance)"
     slot = be.decision_slot(now_ct.date())
     label = be.slot_text(now_ct.date())
     if now_ct < slot:
@@ -472,7 +472,7 @@ def decision_gate(now_ct, state, scheduled=False):
     label = f"{D:%a %b %d} {be.decision_kind(D)}"
     hold = str(state.get("hold_until") or "")      # Chirag, Oct 27: first RS short-term rebalance postponed (Fed week)
     # Once the hold day itself is due (D >= hold) or already traded, the hold has expired.
-    # Clear a stale hold_until so later mid-week checks are not blocked forever after a missed clear.
+    # Clear a stale hold_until so later decisions are not blocked forever after a missed clear.
     # Keep last_cleared_hold_until so superseded/missed notices for days under that hold still cite it.
     if hold and D.date().isoformat() >= hold:
         try:

@@ -278,7 +278,7 @@ def reconcile(data, pending=None, stop_state=None, picks=None):
             led = None
             be = None
         if be is not None and be.WINNER.get("sleeves") and led is not None:
-            # Prefer the saved sleeve ledger / plan over strategy_picks (notebook still writes n=5/low_vol).
+            # Prefer the saved sleeve ledger / plan over strategy_picks (the notebook's own picks can differ).
             # No ledger yet → keep picks-based target (tests / first run).
             target = {}
             try:
