@@ -88,6 +88,27 @@ with tempfile.TemporaryDirectory() as td:
     finally:
         ts.CONFIG_JSON = old_cfg
 
+# refresh_one: an unreadable open-order list fails closed (no order placed on top of an unseen one)
+import paper_trade as pt  # noqa: E402
+from types import SimpleNamespace as NS  # noqa: E402
+_orig_state, _orig_held, _orig_save = pt._symbol_state, ts.held_qty, ts._save_state
+class _C:
+    sent = []
+    def submit_order(self, req):
+        self.sent.append(req); return NS(id="x")
+    def get_orders(self, req):
+        return []
+try:
+    pt._symbol_state = lambda client, sym: (None, None)
+    ts.held_qty = lambda sym, acct=None: 10.0
+    ts._save_state = lambda s, path=None: None
+    c = _C()
+    row = ts.refresh_one("CRL", {"limit": 500.0, "qty": "full"}, ts.DEFAULT_CONFIG, {"orders": {}},
+                         datetime(2026, 10, 30, 10, 0, tzinfo=CT), c, {}, None, dry_run=False)
+    check("refresh_one: open orders unreadable -> SKIP, nothing sent", row["Action"] == "SKIP" and c.sent == [], row)
+finally:
+    pt._symbol_state, ts.held_qty, ts._save_state = _orig_state, _orig_held, _orig_save
+
 print(f"\n{len(passed)} passed, {len(failed)} failed")
 if failed:
     sys.exit(1)

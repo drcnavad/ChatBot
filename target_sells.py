@@ -373,11 +373,15 @@ def refresh_one(sym, entry, cfg, state, now, client, broker, acct, dry_run):
 
     # Also cancel any non-target open sells? No — leave other jobs alone; they cancel us first.
     # Check non-target open orders that would block (earnings_stop pattern)
-    held_now, open_now = (None, [])
+    held_now, open_now = (None, None)
     try:
         held_now, open_now = pt._symbol_state(client, sym)
     except Exception:
         pass
+    if held_now is None and not dry_run:     # open orders unreadable: fail closed (never stack on an unseen order)
+        base["Action"] = "SKIP"
+        base["Note"] = "could not read positions / open orders; retried at the next check"
+        return base
     foreign = [o for o in (open_now or []) if not is_target_cid(getattr(o, "client_order_id", "") or "")]
     if foreign and not dry_run:
         base["Action"] = "SKIP"
