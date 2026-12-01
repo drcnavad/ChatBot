@@ -11,7 +11,6 @@ os.chdir(ROOT)
 os.environ["STOCK_ANALYSIS_SLEEVE_LEDGER"] = os.path.join(tempfile.mkdtemp(), "sleeve_ledger.json")
 
 import pandas as pd  # noqa: E402
-import numpy as np  # noqa: E402
 import backtest_engine as be  # noqa: E402
 import forward_test as ft  # noqa: E402
 import sleeves  # noqa: E402

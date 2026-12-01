@@ -40,7 +40,6 @@ BUSY_MS = 30_000
 # Typed daily OHLCV table (see append_bars / load_bars at bottom). Name checked early in save_table/load_table.
 BARS_DAILY = "bars_daily"
 BARS_COLS = ("Symbol", "Date", "Open", "High", "Low", "Close", "Volume")
-BARS_OVERLAP_DAYS = 5
 _BARS_META = "_bars_meta"
 _lock = threading.Lock()
 
@@ -269,7 +268,7 @@ def append_rows(path, rows, columns):
 # Single source of truth for every stock / ETF daily bar. Not a CSV-emulation table: REAL columns + PRIMARY KEY
 # (Symbol, Date) so refreshes can INSERT OR IGNORE / INSERT OR REPLACE without rebuilding. Intraday bars are never
 # stored here (dashboard fetches 5-/15-minute bars live for display only).
-# (BARS_DAILY / BARS_COLS / BARS_OVERLAP_DAYS / _BARS_META defined near top)
+# (BARS_DAILY / BARS_COLS / _BARS_META defined near top)
 
 def ensure_bars_daily():
     """Create bars_daily + its Date index + the mtime stamp table if they are missing. Never drops existing rows."""

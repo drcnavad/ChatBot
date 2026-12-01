@@ -6,7 +6,6 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import pandas as pd  # noqa: E402
 import sleeves  # noqa: E402
 
 FAIL = []

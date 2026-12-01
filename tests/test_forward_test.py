@@ -125,10 +125,10 @@ N_RANKED = sum(bool(c.get("ranked", True)) for c in ft.STRATEGIES)   # the Oct 1
 # LIVE+LIVE_MARK is an extra ranked row = real account TWR (paper LIVE stays unmarked). N includes that mark when daily exists.
 N_WITH_LIVE = N_RANKED + 1
 check("leaderboard: ranked by total return since Oct 2, a tie goes to the smaller drawdown; Rank counts strategies only",
-      list(lb.dropna(subset=["Rank"])["Strategy"][:3]) == [ft.MARKED + ft.LIVE_MARK, "Top 5 quant scores", "Top 10 quant scores"]
+      list(lb.dropna(subset=["Rank"])["Strategy"][:3]) == [ft.LIVE + ft.LIVE_MARK, "Top 5 quant scores", "Top 10 quant scores"]
       and list(lb.dropna(subset=["Rank"])["Rank"][:3]) == [1, 2, 3]
       and sorted(lb["Rank"].dropna()) == list(range(1, N_WITH_LIVE + 1)), lb.head(4).to_dict("records"))
-check("leaderboard: the live row is marked", (lb["Strategy"] == ft.MARKED + ft.LIVE_MARK).sum() == 1, list(lb["Strategy"]))
+check("leaderboard: the live row is marked", (lb["Strategy"] == ft.LIVE + ft.LIVE_MARK).sum() == 1, list(lb["Strategy"]))
 _early = ft.leaderboard(daily.iloc[:3], bench.iloc[:3], vals[vals["Date"] <= "2026-10-06"])
 check("leaderboard: ranked from day one (no wait for a full week)",
       sorted(_early["Rank"].dropna()) == list(range(1, N_WITH_LIVE + 1)) and _early.dropna(subset=["Rank"])["Strategy"].iloc[-1] == "Top 10 quant scores",

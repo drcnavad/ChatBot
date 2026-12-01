@@ -40,8 +40,11 @@ check(((x.leg("sr63")[0] - inp["scores"]["sector_rot"]).abs().fillna(0) < 1e-12)
       "sr63 score = forward_test's Sector rotation score")
 
 start = "2026-07-01"
-combos = [(ft.PREV_LEGS, "full weekly SR"), ((ft.LV, ("sr63", "swap10", "day", 0.5)), "daily swap"),
-          ((ft.LV, ("calm", "full", "week", 0.5)), "calmer half"), (ft.LIVE_LEGS, "live top 5")]
+# the old live 50/50 legs (Oct 16-25, 2026), low-volatility half first; "+mb" = the live manual buy blocks too
+PREV_LEGS = (("lowvol+mb", "full", "month", 0.5), ("sr63+mb", "full", "weekstart", 0.5))   # top 10 per half (Oct 19-25)
+LIVE_LEGS = (("lowvol@5+mb", "full", "month", 0.5), ("sr63@5+mb", "full", "week", 0.5))  # top 5 per half (Oct 21)
+combos = [(PREV_LEGS, "full weekly SR"), ((ft.LV, ("sr63", "swap10", "day", 0.5)), "daily swap"),
+          ((ft.LV, ("calm", "full", "week", 0.5)), "calmer half"), (LIVE_LEGS, "live top 5")]
 never = set(sm.do_not_buy)
 for legs, label in combos:
     a = fc.simulate(inp, legs, start)
@@ -99,14 +102,14 @@ import json
 import manual_trade as mt
 _bj, mt.BLOCK_JSON = mt.BLOCK_JSON, os.path.join(tempfile.mkdtemp(), "b.json")
 json.dump({}, open(mt.BLOCK_JSON, "w"))
-ref = fc.simulate(inp, ft.LIVE_LEGS, start); fc._CACHE.clear()
+ref = fc.simulate(inp, LIVE_LEGS, start); fc._CACHE.clear()
 day = ref["days"][len(ref["days"]) // 2]
 held = sorted(set(ref["legs"][0][len(ref["days"]) // 2][2]) | set(ref["legs"][1][len(ref["days"]) // 2][2]))
 bs = held[0]
 json.dump({bs: {"added": f"{day:%Y-%m-%d}", "block_until_price": None}},
           open(mt.BLOCK_JSON, "w"))
 y = fc.Ctx(inp)
-mb = fc.simulate({**inp, "_combo_ctx": y}, ft.LIVE_LEGS, start); fc._CACHE.clear()
+mb = fc.simulate({**inp, "_combo_ctx": y}, LIVE_LEGS, start); fc._CACHE.clear()
 after = [d for i, d in enumerate(mb["days"]) if d >= day and any(bs in leg[i][2] for leg in mb["legs"])]
 check(not after and y.mblock[bs].loc[day:].all() and not y.mblock[bs].loc[:day].iloc[:-1].any(),
       "manual block: sold that day, never held after", (bs, after[:3]))

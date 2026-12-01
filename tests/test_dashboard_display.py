@@ -82,7 +82,6 @@ check("PLOTLY_NO_ZOOM hides the mode bar and blocks scroll/double-click zoom",
 
 from dashboard.details import forward_test as fd  # noqa: E402
 from dashboard.details import equity_chart as ec  # noqa: E402
-from dashboard.style import lock_chart_zoom as _lock  # already imported
 
 check("leaderboard CSS scrolls sideways and pins/truncates the name column on a phone",
       "overflow-x:auto" in fd.BOARD_CSS and "th.strategy,td.strategy{max-width:9.5rem}" in fd.BOARD_CSS.replace(" ", "")

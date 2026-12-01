@@ -42,7 +42,6 @@ check("rebalance preview: up to 10 buys, max 4 per sector", 0 < len(buys) <= 10
 check("rebalance preview leaves the live inputs alone", not bool(sleeves.inputs()["weekly"].get(d, False)) or d.weekday() == 4)
 
 # ---------------------------------------------------------------- decision_ranks round trip (temp file, real saved data)
-import decision_ranks  # noqa: E402
 tmp = os.path.join(tempfile.mkdtemp(), "ranks.csv")
 d, live = decision_ranks.ranks_on()
 decision_ranks.save(d, path=tmp)

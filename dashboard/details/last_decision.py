@@ -214,7 +214,7 @@ def _render_skips_and_recap(last):
     """Saved Friday skip reasons and the latest plan-vs-fill recap (display only)."""
     try:
         import trade_records as tr
-        from dashboard.style import caption_text, table as show
+        from dashboard.style import table as show
     except Exception:
         return
     try:

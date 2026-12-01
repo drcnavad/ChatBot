@@ -57,14 +57,8 @@ LIVE_COOL = "Short-term relative strength, skip stretched buys"
 RS_FRIDAYS = "Relative strength, Fridays only"
 NOW_HALVES = (LIVE_NOW, RS_FRIDAYS)   # the 50/50 paper line's two halves
 BLEND = "Half short-term, half Friday relative strength"
-MARKED = LIVE_COOL
 LIVE = LIVE_COOL    # live from Fri Nov 6, 2026 (Chirag); the line the verdict and the dashboard compare against
-# the live 50/50 (be.WINNER "sleeves", from the Oct 16, 2026 switch): forward_combos legs, low-volatility half first
-# "+mb" = the live manual buy blocks too (Reports/manual_block.json, e.g. KO; Oct 21, 2026) on the live lines only
-PREV_LEGS = (("lowvol+mb", "full", "month", 0.5), ("sr63+mb", "full", "weekstart", 0.5))   # top 10 per half (Oct 19-25)
-LIVE_LEGS = (("lowvol@5+mb", "full", "month", 0.5), ("sr63@5+mb", "full", "week", 0.5))  # top 5 per half, sector half Fridays (Oct 21)
-LV = ("lowvol", "full", "month", 0.5)   # the low vol half of the other 50/50 lines (no manual blocks)
-# paper_trade's Mon-Thu spare-cash rule (forward_test never imports paper_trade; tests check these equal its constants)
+LV = ("lowvol", "full", "month", 0.5)   # the low vol half of the 50/50 lines (forward_combos legs)
 LIVE_MARK = " · Current strategy (live)"
 ACCOUNT = "My Alpaca account"
 
