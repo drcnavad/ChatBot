@@ -37,8 +37,13 @@ d, inp = sleeves.rebalance_inputs()
 o, info = sleeves.plan(d, {}, 100000.0, {}, inp=inp, rebalance=True)
 buys = o[o["Side"] == "BUY"]["Symbol"].tolist()
 from sector_mapping import symbol_sector as _ss  # noqa: E402
-check("rebalance preview: up to 10 buys, max 4 per sector", 0 < len(buys) <= 10
-      and pd.Series([_ss.get(x) for x in buys]).value_counts().max() <= 4, buys)
+rebound = list(info.get("rebound") or [])
+main = [x for x in buys if x not in rebound]
+check("rebalance preview: up to 10 main-book buys, max 4 per sector; tech-sleeve names are extra when the sleeve is on",
+      0 < len(main) <= 10
+      and pd.Series([_ss.get(x) for x in main]).value_counts().max() <= 4
+      and set(rebound) <= set(buys),
+      {"main": main, "rebound": rebound, "buys": buys})
 check("rebalance preview leaves the live inputs alone", not bool(sleeves.inputs()["weekly"].get(d, False)) or d.weekday() == 4)
 
 # ---------------------------------------------------------------- decision_ranks round trip (temp file, real saved data)

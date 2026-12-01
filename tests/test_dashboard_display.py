@@ -103,5 +103,33 @@ check("trading-account equity chart is locked against box zoom",
       and fig2.layout.yaxis.fixedrange is True,
       (fig2.layout.dragmode, fig2.layout.xaxis.fixedrange, fig2.layout.yaxis.fixedrange))
 
+# ---- leaderboard display: week columns newest first (stored reports stay Week 1..N)
+raw = pd.DataFrame({
+    "Rank": [1, 2],
+    "Strategy": ["Paper A", "QQQ (comparison)"],
+    "Week 2 %": [1.0, 0.5],
+    "Week 1 %": [2.0, 0.4],
+    "Week 5 %": [3.0, 0.3],
+    "This week (so far) %": [-0.2, 0.1],
+    "Total return %": [5.0, 1.2],
+    "Max drawdown %": [-4.0, -1.0],
+})
+shown = fd.tidy_board(raw, "Oct 29")
+week_cols = [c for c in shown.columns if c.startswith("Week ") and "so far" not in c]
+so_far = "This week (so far) %"
+head = list(shown.columns)
+check("display weeks are newest first (Week 5, 2, 1), even if the source was 2, 1, 5",
+      week_cols == ["Week 5 %", "Week 2 %", "Week 1 %"], week_cols)
+check("This week (so far) sits just before the completed weeks, after Today %",
+      head.index("Today %") < head.index(so_far) < head.index("Week 5 %")
+      and head[:6] == ["Rank", "Strategy", "Rule", "Value $", "Total $", "Today %"]
+      and head[head.index("Week 1 %") + 1:] == ["Total since Oct 29 %", "Max drawdown %"],
+      head)
+# Top 5 still keys off the latest-week column by name, not position
+wk_board, wk_label = fd.by_this_week(shown)
+check("Top 5 card still uses This week (so far) % by name, not the leftmost week column",
+      wk_label == "This week" and so_far in shown.columns and "_wk" in wk_board.columns,
+      wk_label)
+
 print("\nDISPLAY TESTS OK" if not FAIL else f"\nDISPLAY TEST FAILURES ({len(FAIL)}): {FAIL}")
 sys.exit(1 if FAIL else 0)

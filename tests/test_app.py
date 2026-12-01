@@ -215,7 +215,7 @@ def _ranked_ok(b):
     return bool((b["Rank"].notna() == want).all()) or not b["Rank"].notna().any()
 _cols = list(_ft[0].columns) if _ft else []
 _want_cols = ["Rank", "Strategy", "Rule", "Value $", "Total $", "Today %", "This week (so far) %", *_wk, "Total since Oct 29 %", "Max drawdown %"]
-expect(not _ft or (_cols == _want_cols and _wk == [f"Week {k} %" for k in range(1, len(_wk) + 1)]
+expect(not _ft or (_cols == _want_cols and _wk == [f"Week {k} %" for k in range(len(_wk), 0, -1)]
                    and (_ft[0]["Strategy"] == _fd.CURRENT).sum() == 1 and _ranked_ok(_ft[0])),
        f"leaderboard: columns, one marked live row, every ranked strategy with data ranked (the Oct 16 live halves not): {_ft[0].to_dict('list') if _ft else None}")
 _tips = _fd.hover_tips(_ft[0]) if _ft else None

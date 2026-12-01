@@ -311,13 +311,15 @@ HIGHLIGHT_BG = "background-color: #e2e8f0; font-weight: 700"   # subtle slate on
 CURRENT = "Live: Short-term relative strength, skip stretched buys"   # display name of the live strategy's row (forward_test.LIVE stays its id)
 
 def tidy_board(board, start):
-    """Leaderboard for display, Chirag Oct 29 column order:
-    Rank, Strategy, Value $, Total $, Today %, This week (so far) %, Week N %, Total since <start> %, Max drawdown %.
+    """Leaderboard for display, Chirag Oct 29 column order, weeks newest first (Nov 30, 2026):
+    Rank, Strategy, Value $, Total $, Today %, This week (so far) %, Week N ... Week 1 %, Total since <start> %, Max drawdown %.
     Completed weeks only. Value/Total $ and Today % are filled by apply_live_totals from live quotes.
-    Total $ = live dollar change since FORWARD_START (Value − START_CASH; live row = equity change net of deposits)."""
+    Total $ = live dollar change since FORWARD_START (Value − START_CASH; live row = equity change net of deposits).
+    Stored reports keep Week 1..N order; only this display board is reversed."""
     import forward_test as ft
     so_far = [c for c in board.columns if c == "This week (so far) %"]
     weeks = [c for c in board.columns if c.startswith("Week ") and "so far" not in c and board[c].notna().any()]
+    weeks = sorted(weeks, key=lambda c: int(str(c).split()[1]), reverse=True)
     total_name = f"Total since {start} %"
     keep = ["Rank", "Strategy", *so_far, *weeks, "Total return %", "Max drawdown %"]
     b = board[[c for c in keep if c in board.columns]].copy()
@@ -329,7 +331,7 @@ def tidy_board(board, start):
     b.insert(2, "Value $", float("nan"))
     b["Rank"] = pd.array(pd.to_numeric(b["Rank"], errors="coerce"), dtype="Int64")
     b = b.rename(columns={"Total return %": total_name})
-    # Rank, Strategy, Value $, Total $, Today %, This week (so far) %, Week N %, Total since, Max drawdown %
+    # Rank, Strategy, Value $, Total $, Today %, This week (so far) %, Week N..1, Total since, Max drawdown %
     ordered = ["Rank", "Strategy", "Value $", "Total $", "Today %", *so_far, *weeks, total_name, "Max drawdown %"]
     b = b[[c for c in ordered if c in b.columns]]
     b.insert(2, "Rule", [rule_of(x) for x in b["Strategy"]])
