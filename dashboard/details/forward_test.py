@@ -377,7 +377,7 @@ def hover_tips(board):
     """Hover text per leaderboard row, on the Strategy cell only: the strategy's rule (forward_test.STRATEGIES) and the
     stocks it holds now (forward_test.holdings, the table below); blank for the account and benchmarks."""
     import forward_test as ft
-    by_name, held = {c["name"]: c["rule"] for c in ft.STRATEGIES}, ft.holdings()
+    by_name, held = {c["name"]: c["rule"] for c in ft.STRATEGIES}, ft.holdings(h=read_report_csv(ft.HOLDINGS_CSV, ("Date",)))
     def tip(name):
         n = ft.LIVE if name == CURRENT else str(name).replace(ft.LIVE_MARK, "")
         if n not in by_name:

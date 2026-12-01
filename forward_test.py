@@ -1408,13 +1408,15 @@ def provisional(values, bench=None, hold_path=HOLDINGS_CSV, bars_path=None):
             bench = pd.concat([bb, extra.rename_axis("Date").reset_index()], ignore_index=True)
     return out, bench
 
-def holdings(path=HOLDINGS_CSV):
-    """Strategy -> 'NVDA, AAPL, ...' of its latest saved day (largest first; equal weights, so no % shown)."""
-    h = _read(path, parse_dates=["Date"])
+def holdings(path=HOLDINGS_CSV, h=None):
+    """Strategy -> 'NVDA, AAPL, ...' of its latest saved day (largest first; equal weights, so no % shown).
+    h = the holdings rows already read (the dashboard passes its cached copy)."""
+    h = _read(path, parse_dates=["Date"]) if h is None else h
     if h is None or h.empty:
         return {}
     h = h[h["Date"] == h.groupby("Strategy")["Date"].transform("max")]
-    h = h[h["Weight"] > 0].sort_values(["Strategy", "Weight"], ascending=[True, False])
+    h = h[h["Weight"] > 0].assign(_w=lambda x: x["Weight"].round(6))     # equal weights tie on float noise: name order
+    h = h.sort_values(["Strategy", "_w", "Symbol"], ascending=[True, False, True], kind="stable")
     return {s: ", ".join(r.Symbol for r in g.itertuples()) for s, g in h.groupby("Strategy")}
 
 def consensus(board, hold, ranks=None, n_strategies=5, n_stocks=10):
