@@ -132,6 +132,15 @@ check("report text escapes $ for markdown", "$" not in txt.replace("\\$", ""))
 check("unrated stock -> plain message", "not rated" in RV.report_text(None))
 check("ranked list sorted by score", RV.ranked_frame(res)["Score"].is_monotonic_decreasing)
 
+# ---- analyst data: used when fresh, ignored when stale
+snap = pd.DataFrame([{"Symbol": s, "Kind": "rec", "Period": "2025-08-01", "As_Of": f"{asof:%Y-%m-%d}", "strongBuy": i,
+                      "buy": 5, "hold": 3, "sell": 1, "strongSell": 0} for i, s in enumerate(syms)])
+fresh = R.build_ratings(bars[bars["Date"] <= asof], syms, sectors, etf_of, analyst=snap)["table"]
+check("fresh analyst data -> Analysts factor present", fresh["Analysts"].notna().all())
+stale = snap.assign(As_Of=f"{asof - pd.Timedelta(days=60):%Y-%m-%d}")
+st_t = R.build_ratings(bars[bars["Date"] <= asof], syms, sectors, etf_of, analyst=stale)["table"]
+check("stale analyst data -> left out", st_t["Analysts"].isna().all())
+
 # ---- the ratings stay out of the strategy and trading code
 for mod in ("backtest_engine.py", "paper_trade.py", "forward_test.py", "forward_combos.py", "sleeves.py", "run_all.py",
             "earnings_stop.py", "target_sells.py", "manual_trade.py", "sector_mapping.py"):

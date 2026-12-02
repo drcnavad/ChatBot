@@ -73,6 +73,7 @@ REPORT_LAG_DAYS = 75      # quarter counts this long after its end when the repo
 STALE_FUND_DAYS = 200     # older last-known quarter -> fundamentals treated as missing
 ATR_N, STOP_ATR, RR = 14, 2.5, 2.0
 EARNINGS_WARN_DAYS = 7
+ANALYST_MAX_AGE_DAYS = 35   # analyst_snapshot older than this is not used
 
 # ---------------------------------------------------------------------------------------------------- helpers
 
@@ -258,7 +259,8 @@ def analyst_metrics(snap):
     """analyst_snapshot rows (Symbol, Kind = rec|eps, Period, fields) -> eps_surprise, consensus, consensus_chg, as_of."""
     if snap is None or not len(snap):
         return pd.DataFrame()
-    s = snap.copy()
+    cols = ["Symbol", "Kind", "Period", "As_Of", "strongBuy", "buy", "hold", "sell", "strongSell", "surprisePercent"]
+    s = snap.reindex(columns=list(dict.fromkeys(list(snap.columns) + cols)))   # a missing column = no data, not a crash
     out = {}
     eps = s[s["Kind"] == "eps"]
     rec = s[s["Kind"] == "rec"]
@@ -392,7 +394,9 @@ def build_ratings(bars, symbols, sectors, etf_of, hist=None, earnings=None, anal
         fm = fundamental_metrics(hist, pm["close"], asof)
         raw = raw.join(fm, how="left")
     if analyst is not None and len(analyst):
-        raw = raw.join(analyst_metrics(analyst), how="left")
+        fresh = analyst[pd.to_datetime(analyst["As_Of"], errors="coerce") >= asof - pd.Timedelta(days=ANALYST_MAX_AGE_DAYS)]
+        if len(fresh):             # older than ANALYST_MAX_AGE_DAYS: the Analysts factor is left out (and listed missing)
+            raw = raw.join(analyst_metrics(fresh), how="left")
     for m in METRICS:
         if m not in raw:
             raw[m] = np.nan
