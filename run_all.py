@@ -477,8 +477,8 @@ def decision_gate(now_ct, state, scheduled=False):
     if hold and D.date().isoformat() >= hold:
         try:
             state.update(update_state(hold_until="", last_cleared_hold_until=hold))
-        except Exception:
-            pass
+        except Exception as e:
+            logging.warning("could not clear the stale hold_until %s (%s: %s)", hold, type(e).__name__, e)
         hold = ""
     if hold and D.date().isoformat() < hold:
         return None, None, f"live trading on hold until the {hold} {be.slot_text(hold)} decision (run_state hold_until)"

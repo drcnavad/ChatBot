@@ -376,8 +376,8 @@ def refresh_one(sym, entry, cfg, state, now, client, broker, acct, dry_run):
     held_now, open_now = (None, None)
     try:
         held_now, open_now = pt._symbol_state(client, sym)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"  {sym}: could not read positions / open orders ({type(e).__name__}: {str(e)[:100]})")
     if held_now is None and not dry_run:     # open orders unreadable: fail closed (never stack on an unseen order)
         base["Action"] = "SKIP"
         base["Note"] = "could not read positions / open orders; retried at the next check"

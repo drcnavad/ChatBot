@@ -307,8 +307,8 @@ def _sell(c, q, session, now, state, pending_path):
             held_now, open_now = pt._symbol_state(client, s)
             open_now = [o for o in (open_now or [])
                         if not ts.is_target_cid(getattr(o, "client_order_id", "") or "")]
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"{s}: target-sell cancel / position re-read failed ({type(e).__name__}: {str(e)[:100]})")
         if held_now is None:            # the re-read after the target-sell cancel failed: fail closed, retry next check
             _once(state, f"read|{key}", today, "failed", "no", f"{s} fell 5% below its previous close on its earnings day but "
                   "the position could not be read, so nothing was sent (fails closed). Next check in 30 seconds.")
