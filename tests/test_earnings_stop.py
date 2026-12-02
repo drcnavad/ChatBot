@@ -374,6 +374,63 @@ check("dry run: shows the stock at its trigger, no trading client, no order, no 
       "AT TRIGGER - would sell 10.4 shares" in out and "XYZ" in out and made == [] and c.sent == [] and len(runlog()) == n0
       and not any(db.exists(x) for x in (es.STATE_JSON, es.STATUS_CSV, pt.PENDING_ORDERS_JSON)), out)
 
+# GET /positions: a bounded retry on a dropped connection / SSL error, and still fail closed
+import ssl  # noqa: E402
+
+class FlakyAccount(Account):
+    """Fails `fails` times with `err`, then reads normally."""
+    def __init__(self, held, fails, err):
+        super().__init__(held)
+        self.fails, self.err = fails, err
+
+    def position_dicts(self):
+        if self.calls < self.fails:
+            self.calls += 1
+            raise self.err
+        return super().position_dicts()
+
+waits = []
+es_sleep, es.time.sleep = es.time.sleep, waits.append          # no real waiting in the tests
+try:
+    for fails, err, calls, wait_list, ok_expected, name in (
+            (2, ssl.SSLError("EOF occurred in violation of protocol"), 3, [1.0, 2.0], True, "SSL error twice, then fine: read on try 3"),
+            (1, ConnectionResetError("reset by peer"), 2, [1.0], True, "connection reset once: read on try 2"),
+            (3, ssl.SSLError("EOF occurred in violation of protocol"), 3, [1.0, 2.0], False, "SSL error on all 3 tries: gives up (fails closed)"),
+            (9, RuntimeError("GET /positions failed: HTTP 401 Unauthorized"), 1, [], False, "HTTP 401 (bad key): not retried")):
+        waits.clear()
+        a = FlakyAccount({"XYZ": 10.4}, fails, err)
+        try:
+            got, raised = es._read_held(a), False
+        except Exception:
+            got, raised = None, True
+        # a successful read also counts as a call, so a failing account: calls == tries; a good one: fails + 1
+        check(f"_read_held: {name}", (got == {"XYZ": 10.4}) is ok_expected and raised is (not ok_expected)
+              and a.calls == calls and waits == wait_list, (got, raised, a.calls, waits))
+
+    # run_check, a stop at its trigger, the first two position reads fail: the stop still sells (once)
+    c = Client({"XYZ": 10.4})
+    d, acct, made = setup(client=c, quote=(94.98, 95.02))
+    flaky = FlakyAccount({"XYZ": 10.4}, 2, ssl.SSLError("EOF occurred in violation of protocol"))
+    es.account = lambda: flaky
+    run(REG)
+    check("run_check: two SSL errors on GET /positions, then ok: the stop still sells once", len(c.sent) == 1 and flaky.calls == 3, (len(c.sent), flaky.calls))
+    check("...and RETRY (the 30 s loop) is not set", es.RETRY[0] is False)
+
+    # all tries fail: no sale, no trading client, the failure logged, loop retries in 30 s
+    c = Client({"XYZ": 10.4})
+    d, acct, made = setup(client=c, quote=(94.98, 95.02))
+    dead = FlakyAccount({"XYZ": 10.4}, 99, ssl.SSLError("EOF occurred in violation of protocol"))
+    es.account = lambda: dead
+    n0 = len(runlog())
+    rows = run(REG)
+    new = runlog()[n0:]
+    check("run_check: GET /positions dead on all 3 tries: no sale, no trading client (fails closed)",
+          rows == [] and c.sent == [] and made == [] and dead.calls == 3, (rows, c.sent, dead.calls))
+    check("...the failure is logged and the loop retries soon", any("could not read its inputs" in r["message"] and r["status"] == "failed" for r in new)
+          and es.RETRY[0] is True, new)
+finally:
+    es.time.sleep = es_sleep
+
 src = open(os.path.join(ROOT, "earnings_stop.py")).read()
 check("the only order call is the one stop SELL (no cancel, replace, close or buy)",
       src.count("submit_order(") == 1 and not any(w in src for w in ("cancel_order", "replace_order", "close_position", "OrderSide.BUY", "MarketOrderRequest")))

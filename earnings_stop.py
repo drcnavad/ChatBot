@@ -226,6 +226,27 @@ def _append_pending(row, path):
     os.replace(tmp, path)
 
 # ----------------------------------------------------------------------------- one check
+READ_TRIES = 3                    # GET /positions: one try + two retries on a dropped connection / SSL error / timeout
+READ_BACKOFF_S = (1.0, 2.0)       # waits between the tries (3 s at most, well inside the 30-second retry loop)
+_NO_RETRY = ("HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 422")   # a bad key or request will not fix itself
+
+def _read_held(acct, sleep=None):
+    """{symbol: shares} from GET /positions. A transient network error (SSL, connection reset, timeout, 5xx/429) is retried
+    READ_TRIES times in all with a short backoff; a key or request error is not. Still fails closed: when the last try
+    fails the error is raised, run_check logs the 'could not read its inputs' failure and checks nothing (no sell is
+    ever decided from a missing or partial positions read)."""
+    import holdings
+    sleep = sleep or time.sleep
+    for n in range(READ_TRIES):
+        try:
+            return holdings.held_qty(account=acct)
+        except Exception as err:
+            if n == READ_TRIES - 1 or any(x in str(err) for x in _NO_RETRY):
+                raise
+            wait = READ_BACKOFF_S[min(n, len(READ_BACKOFF_S) - 1)]
+            print(f"positions read failed ({type(err).__name__}: {str(err)[:100]}); try {n + 2} of {READ_TRIES} in {wait:g}s")
+            sleep(wait)
+
 def candidates(now, session, acct=None, earnings=None, quick=True, stand_in=False):
     """[{symbol, shares, e_date, e_time, day, sessions, last, prev, trigger}] for held stocks on an earnings day in
     `session` (any session when None), plus [(symbol, reason)] for those without a reference close, and the holdings.
@@ -238,8 +259,7 @@ def candidates(now, session, acct=None, earnings=None, quick=True, stand_in=Fals
     if quick and near.empty:
         return [], [], {}                       # no report near: no broker call at all
     acct = acct or account()
-    import holdings
-    held = holdings.held_qty(account=acct)
+    held = _read_held(acct)
     keep = {str(x).upper() for x in sector_mapping.do_not_sell}   # never sold, not even by this stop (Chirag, 2026-10-15)
     events = {s: ev for s in held if held[s] > 0 and s not in keep and (ev := active_event(s, earnings, today, session))}
     if not events:
