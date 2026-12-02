@@ -133,8 +133,11 @@ def prepare(texts):
     AUDIO.mkdir(parents=True, exist_ok=True)
     pool, pending = _worker()
     for f in AUDIO.glob("*.m4a"):
-        if time.time() - f.stat().st_mtime > KEEP_DAYS * 86400:
-            f.unlink(missing_ok=True)
+        try:
+            if time.time() - f.stat().st_mtime > KEEP_DAYS * 86400:
+                f.unlink(missing_ok=True)
+        except OSError:
+            pass
     keys = {}
     for t in texts:
         k = key(t)
