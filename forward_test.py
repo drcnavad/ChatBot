@@ -239,6 +239,14 @@ STRATEGIES = [
          rule="Nov 4, 2026 (Chirag): the live line as of Nov 30 (63-day heavy, 20-day stretch, half cash when QQQ is below its 200-day), but each Friday the 10 picks are weighted by their score instead of equally."),
     dict(name="Live, 8 stocks", **{**LIVE_CFG_NOV30, "select": {**PLAIN, "n": 8}},
          rule="Nov 4, 2026 (Chirag): the live line as of Nov 30 (63-day heavy, 20-day stretch, half cash when QQQ is below its 200-day) with 8 stocks (max 3 per sector) instead of 10."),
+    # Dec 2, 2026 paper-only concentration tests on the CURRENT live rules (63-day heavy, 10-day stretch, no QQQ filter).
+    # Never traded; replayed from Oct 29 like every line. Live stays the 10-stock, max-4-per-sector line until Jan 29, 2027.
+    dict(name="Live rules, 6 stocks", **{**LIVE_CFG, "select": {**PLAIN, "n": 6}},
+         rule="Dec 2, 2026 paper test: the current live rules (63-day heavy relative strength, 10-day stretch rule, no QQQ filter, Friday only) with 6 stocks (max 2 per sector) instead of 10. Never traded."),
+    dict(name="Live rules, 15 stocks", **{**LIVE_CFG, "select": {**PLAIN, "n": 15}},
+         rule="Dec 2, 2026 paper test: the current live rules (63-day heavy relative strength, 10-day stretch rule, no QQQ filter, Friday only) with 15 stocks (max 6 per sector) instead of 10. Never traded."),
+    dict(name="Live rules, no sector cap", **{**LIVE_CFG, "select": {**PLAIN, "sector_cap": 1.0}},
+         rule="Dec 2, 2026 paper test: the current live rules with 10 stocks but no per-sector limit (live holds at most 4 per sector). Never traded."),
     dict(name="Live until Nov 5 (10/21/63 equal)", **{**LIVE_CFG_NOV30, "score": "rs_short"},
          rule="Nov 4, 2026 (Chirag): the live line as it was through Thu Nov 5 - 10/21/63-day relative strength weighted equally (20-day stretch, half cash when QQQ is below its 200-day)."),
     dict(name="Half relative strength, half buy the dip", blend=(LIVE_NOW, "Buy the dip"), group="combo",
