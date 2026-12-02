@@ -767,7 +767,7 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
             "qqq50": (qqq > qqq.rolling(50).mean()).reindex(dates).fillna(False),
             "weekly": weekly, "live_cal": be.winner_rebalance_days(dates, live=True), "earnings": earnings, "atr": atr,
             "open": bx["open_ratio"] * c,
-            "soon": soon.reindex(index=dates, columns=cols).fillna(False),          # earnings within 5 days (E5)
+            "soon": soon.reindex(index=dates, columns=cols, fill_value=False),          # earnings within 5 days (E5)
             "monthly": pd.Series([be.next_sessions(d, 1)[0].month != d.month for d in dates], index=dates),
             "through": have[have].index.max() if have.any() else pd.Timestamp(0),
             "sentiment": snap["SentimentScore"], "sentiment_articles": articles, "bottom45": bottom45}
@@ -1135,10 +1135,10 @@ def update_strategies(sig=None, facts=None, earnings=None, bench=None, bars=None
             daily = full is None or (cfg.get("calendar", "mwf") == "mwf" and not cfg.get("weights"))
             missed = ((shares > 0) != (w.loc[last] > 0)) if daily else pd.Series(False, index=cols)
             prev = w.loc[last].where(~missed, np.nan)
-        full = pd.Series(False, index=todo) if full is None else full.reindex(todo).fillna(False).astype(bool)
+        full = pd.Series(False, index=todo) if full is None else full.reindex(todo, fill_value=False).astype(bool)
         soon = inp.get("soon") if not cfg.get("weights") and cfg.get("earnings", "winner") is not None else None
         soon = (pd.DataFrame(False, index=todo, columns=cols) if soon is None else
-                soon.reindex(index=todo, columns=cols).fillna(False).astype(bool))   # live: held, earnings soon: not topped up
+                soon.reindex(index=todo, columns=cols, fill_value=False).astype(bool))   # live: held, earnings soon: not topped up
         for d in todo:
             px = close.loc[d].reindex(cols).fillna(last_px)  # a stock gone from the list keeps its last saved price
             at_open = opens.loc[d][(shares > 0) & opens.loc[d].notna()]
