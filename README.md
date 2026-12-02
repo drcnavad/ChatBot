@@ -50,6 +50,7 @@ rankings keep only `tradable_symbols`), so it is sold and never rebought; until 
 | `com.stockanalysis.tradeaudit` | Mon-Fri every 30 min 8:30 AM-3:00 PM + 3:45 PM | `refresh_dashboard_data.sh`: `trade_audit.py --write --log` (ledger, round trips, alerts) | no (GET only) |
 | `com.stockanalysis.earningsstop` | every 5 min + at login | `earnings_stop.py --loop`: 5% earnings-day stop | **yes** |
 | `com.stockanalysis.dashboard-8502` | always on | `run_dashboard_8502.sh` → `streamlit run app.py`. Restart: `launchctl kickstart -k gui/$(id -u)/com.stockanalysis.dashboard-8502` | no |
+| `com.stockanalysis.logrotate` | daily 3:45 AM | `rotate_logs.py`: launchd logs over 1 MB are copied to a gzipped `.1.gz` (3 old copies kept) and emptied in place, safe while a job writes | no |
 
 ## Manual orders (`manual_trade.py`, separate from the pipeline)
 ```

@@ -20,11 +20,13 @@
 #   com.stockanalysis.tradeaudit      Mon-Fri every 30 min 8:30 AM-3:00 PM + 3:45 PM CT: trade_audit.py --write --log (read-only ledger, round
 #                                     trips, reconciliation + alerts to the run log; GET only, never orders)
 #   com.stockanalysis.dashboard-8502  always on (restarted if it stops): the app on http://localhost:8502
+#   com.stockanalysis.logrotate       daily 3:45 AM CT: rotate_logs.py (launchd logs over 1 MB -> gzipped .1.gz, 3 old copies, copy then empty in place)
 #   com.unicorn.voice                 Voice Genie (Unicorn), template in ../Voice Genie/launchd/ (when that folder exists)
 # The plists in this folder are templates: paths (/Users/drcnavad/Stock Analysis or legacy Desktop/..., /opt/anaconda3)
 # are rewritten to this folder's real location and the python in $PYTHON (default: /opt/anaconda3/bin/python3, else
 # python3 on PATH) before they are copied to ~/Library/LaunchAgents. run_all.py decides whether anything is due; run_state
 # last_decision and lock files stop double runs, so extra starts are harmless.
+# One job only (leaves the others running untouched):  ONLY=com.stockanalysis.logrotate bash launchd/install_schedule.sh
 # Uninstall: launchctl bootout gui/$(id -u)/<label>  and delete ~/Library/LaunchAgents/<label>.plist
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -72,6 +74,7 @@ templates=("$HERE"/com.stockanalysis.*.plist)
 [ -f "$VG/launchd/com.unicorn.voice.plist" ] && templates+=("$VG/launchd/com.unicorn.voice.plist")   # its template lives in Voice Genie
 for f in "${templates[@]}"; do
     label="$(basename "$f" .plist)"
+    [ -n "${ONLY:-}" ] && [ "$label" != "$ONLY" ] && continue     # ONLY=<label> installs just that one job
     if [ "$OUT" != "$AGENTS" ]; then render "$f"; echo "ok  $OUT/$label.plist"; continue; fi
     launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
     render "$f"
