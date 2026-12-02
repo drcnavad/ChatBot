@@ -3,8 +3,7 @@
   settings.py      live-rule settings, rules text, report file locations
   style.py         page config + CSS, colors, HTML / text helpers shared by every panel
   data.py          cached report loading, live quote
-  ai.py            optional AI analysis (pop-up: summary, the stock rating, news)
-  rating_view.py   Stock Analysis tab: the multi-factor stock rating card + ranked list (ratings.py; not the bot)
+  ai.py            optional AI analysis
   signals.py       plain-language signals, rebalance plan
   history.py       price-chart helpers: relative-strength lines, daily hover status
   page.py          page state (build_page), title bar

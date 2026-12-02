@@ -82,7 +82,6 @@ python manual_trade.py blocks                                   # list active bl
 | `alpaca_paper.py` | Read-only Alpaca client (GET only). |
 | `earnings_stop.py`, `trade_audit.py`, `tax_lots.py` | Earnings-day stop (on), trade audit, tax lots. |
 | `forward_test.py`, `forward_combos.py` | Forward test of the account and every paper strategy (`ft.STRATEGIES`; the live one is `ft.LIVE`), recorded by the 3:05 PM CT after-close step. |
-| `ratings.py`, `analyst_data.py`, `ratings_backtest.py` | Your per-stock rating (Strong Buy .. Strong Sell; display only, never read by the strategy): multi-factor scorecard, analyst data from Finnhub (`python analyst_data.py`, table `analyst_snapshot`), and its history check (`python ratings_backtest.py`). |
 | `sector_mapping.py` | The stock list (84 stocks + QQQ), sectors, `do_not_buy` / `do_not_sell`. |
 | `main_signal_analysis.ipynb` (+ 3 support notebooks) | Signals → `Reports/signal_analysis.csv`, `strategy_picks.csv`, ... (Chirag edits these; leave them alone). |
 
@@ -98,9 +97,6 @@ Report tables: every `Reports/*.csv` name in the code is a table in SQLite `data
 ## Dashboard (`app.py`, `dashboard/`)
 - **Home:** My notes (`Reports/my_notes.csv`), stock list (Keep / Buy next / Sell next / Next in line / Others, DNB tag;
   `dashboard/stock_groups.py`), stock view (signal_analysis.csv + live quote), sector performance table.
-- **Stock rating** (Stock Analysis tab, under the stock card, and in the AI Analysis pop-up): momentum, trend, relative
-  strength, risk, value, quality, growth and analyst factors as percentiles vs the universe and the sector, the rating,
-  confidence, top 3 positives / risks, an ATR entry / stop / target band, and a sortable ranked list of every stock.
 - **Strategy:** Decisions table (one row per stock: rank at the last Friday decision from the saved snapshot in
   `decision_ranks.csv`, rank at the next decision as a preview at the latest close, the previewed next action via
   `sleeves.plan(rebalance=True)` read-only; needs only Alpaca positions + equity, the ranks show even without them),

@@ -59,16 +59,7 @@ def ai_stock_summary(ticker, ticker_df, signal, why):
             f"the balance sheet looks {_tone(latest.get('Fundamental_Weight'), 5, 2)}, "
             f"and the saved news tone looks {_tone(latest.get('SentimentScore'), 0, 0)}. "
             f"{recent}\n\n"
-            f"Trading bot's view: {rec} (the strategy signal in force).\n\n"
-            f"{_rating_text(ticker)}")
-
-def _rating_text(ticker):
-    """The multi-factor stock rating (dashboard/rating_view.py); never breaks the pop-up."""
-    try:
-        from dashboard.rating_view import report_text, stock_report
-        return report_text(stock_report(ticker))
-    except Exception as e:
-        return f"**Stock rating:** unavailable ({type(e).__name__})."
+            f"Recommendation: {rec}. This follows the strategy signal already in force, read with the trend and those scores.")
 
 def news_bullets(text):
     """2-4 bullets from a summarizer paragraph."""
