@@ -25,6 +25,7 @@ import sys
 
 import pandas as pd
 import db  # noqa: E402  tables live in SQLite (db.py), not CSV files
+from frames import concat_rows  # noqa: E402  pd.concat with today's dtypes and no FutureWarning
 from tax_lots import _num as _float_or_nan   # one float parser for every account view (_safe_number adapts it)
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -621,6 +622,13 @@ def kept_text(kept):
     """meta['kept_outside'] {SYMBOL: fraction of equity} as e.g. 'SNOW 10.0%, NVDA 4.2% (14.2% of the account)'."""
     return ", ".join(f"{s} {f:.1%}" for s, f in kept.items()) + f" ({sum(kept.values()):.1%} of the account)"
 
+def _set_cell(df, i, col, value):
+    """df.at[i, col] = value. A fractional value into a whole-number column makes that column float - pandas does this today
+    but warns that it will raise; casting first keeps the same dtype and values, with no warning."""
+    if df[col].dtype.kind in "iu" and isinstance(value, float) and not value.is_integer():
+        df[col] = df[col].astype(float)
+    df.at[i, col] = value
+
 def apply_buying_power_guard(orders, buying_power, fractional=False, cushion=CASH_CUSHION):
     """Cap total BUY spending at the account's BUYING POWER.
 
@@ -682,9 +690,9 @@ def apply_buying_power_guard(orders, buying_power, fractional=False, cushion=CAS
             orders.at[i, "Shares"] = 0
             orders.at[i, "Est_Value"] = 0.0
         else:
-            orders.at[i, "Shares"] = q
-            orders.at[i, "Est_Value"] = round(q * price, 2)
-            orders.at[i, "Target_Shares"] = _safe_number(orders.at[i, "Current_Shares"]) + q
+            _set_cell(orders, i, "Shares", q)
+            _set_cell(orders, i, "Est_Value", round(q * price, 2))
+            _set_cell(orders, i, "Target_Shares", _safe_number(orders.at[i, "Current_Shares"]) + q)
     return orders
 
 def apply_order_cap(orders, equity, cap=MAX_ORDER_PCT):
@@ -845,7 +853,7 @@ def _append_order_log(log, log_csv):
         except Exception:
             old = None
         if old is not None and set(log.columns) - set(old.columns):
-            pd.concat([old, log], ignore_index=True).pipe(db.to_csv, log_csv, index=False)
+            concat_rows([old, log]).pipe(db.to_csv, log_csv, index=False)
             return
         if old is not None:
             log = log.reindex(columns=old.columns)
@@ -1259,18 +1267,17 @@ def submit_paper_extended_sequenced(orders, positions=None, record=None, client=
     if fresh_bp is None:
         buy_results = _stage_orders_for_morning(
             buys, positions, record, "STAGED for morning (buying power unreadable - the 9 AM check sizes it from real cash)")
-        return pd.concat([sell_results, buy_results], ignore_index=True)
+        return concat_rows([sell_results, buy_results])
     fit = apply_buying_power_guard(buys, fresh_bp, fractional=True)
     fit["Plan_Shares"] = buys["Shares"]
     buy_results = submit_paper_extended(fit[fit["Side"] == "BUY"], positions=positions, record=record,
                                         client=client, order_date=order_date, passive=passive)
     later = buys.loc[fit.index[fit["Side"] != "BUY"]]
     if len(later):
-        buy_results = pd.concat([buy_results, _stage_orders_for_morning(
-            later, positions, record, "STAGED for morning (no free cash yet - the 9 AM check buys what fits)")],
-            ignore_index=True)
+        buy_results = concat_rows([buy_results, _stage_orders_for_morning(
+            later, positions, record, "STAGED for morning (no free cash yet - the 9 AM check buys what fits)")])
     _remove_targets_from_results(sell_results, source="pipeline_sell", positions=positions)
-    return pd.concat([sell_results, buy_results], ignore_index=True)
+    return concat_rows([sell_results, buy_results])
 
 def _morning_completion_plan(broker_by_cid, sym, side, qty, price, date_str, kind="fill"):
     """(client_order_id, qty_to_order, prior_order): crash-safe morning completion plan.
@@ -2349,7 +2356,7 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
             if session
             else "STAGED for morning market (past 7 PM CT - not submitted)")
         extra = pd.DataFrame(dup_rows, columns=cols) if dup_rows else pd.DataFrame(columns=cols)
-        results = staged if extra.empty else pd.concat([staged, extra], ignore_index=True)
+        results = staged if extra.empty else concat_rows([staged, extra])
     else:
         def _recorder(entry):
             record_pending_order(entry, meta, PENDING_ORDERS_JSON)  # incremental: a crash still leaves these recorded
@@ -2357,7 +2364,7 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
                                                   record=_recorder, client=client, order_date=date_str,
                                                   passive=passive)
         if dup_rows:
-            results = pd.concat([results, pd.DataFrame(dup_rows, columns=cols)], ignore_index=True)
+            results = concat_rows([results, pd.DataFrame(dup_rows, columns=cols)])
     if log_csv and not results.empty:
         log = results.drop(columns=["Order_ID"], errors="ignore").copy()
         log["Submitted_At_CT"] = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d %H:%M:%S")

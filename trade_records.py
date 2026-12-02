@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 import db
+from frames import concat_rows
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPORTS = os.path.join(ROOT, "Reports")
@@ -646,7 +647,7 @@ def contribution_table(positions, prices, qqq, as_of=None, since=None, first_bou
          "Since Oct 29 $": None, "Since Oct 29 %": None if q_s is None else round(q_s * 100, 2),
          "vs QQQ since Oct 29 pp": 0.0 if q_s is not None else None},
     ]
-    hold = pd.concat([hold, pd.DataFrame(summary_rows)], ignore_index=True, sort=False)
+    hold = concat_rows([hold, pd.DataFrame(summary_rows)], sort=False)
     sec = (hold[~hold["Symbol"].isin(["Portfolio (current book)", "QQQ"])]
            .groupby("Sector", dropna=False)[["This week $", "Since Oct 29 $"]].sum()
            .reset_index().sort_values("This week $", ascending=False, kind="stable"))

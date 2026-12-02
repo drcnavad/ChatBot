@@ -196,6 +196,7 @@ check("extended: unheld SELL skipped", "SKIPPED" in res3.iloc[0]["Status"] and l
 # ------------------------------------------------- 4: submit_live (market)
 fc = FakeClient(positions={"AAA": 10.5})
 df = fake_orders_df()
+df["Shares"] = df["Shares"].astype(float)   # a fraction into a whole-number column: cast first (pandas will stop upcasting)
 df.loc[df.Symbol == "AAA", "Shares"] = 10.5
 res = paper_trade.submit_paper(df, positions={"AAA": 10.5}, client=fc, order_date="20260928")
 m0 = fc.submitted[0]

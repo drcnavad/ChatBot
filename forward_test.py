@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import db  # noqa: E402  tables live in SQLite (db.py), not CSV files
+from frames import concat_rows  # noqa: E402  pd.concat with today's dtypes and no FutureWarning
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
@@ -1067,11 +1068,11 @@ def update_strategies(sig=None, facts=None, earnings=None, bench=None, bars=None
             for n in cfg["blend"]:
                 v = pd.DataFrame([r for r in rows if r["Strategy"] == n], columns=["Date", "Strategy", "Value", "Cash"])
                 if old is not None:
-                    v = pd.concat([old[old["Strategy"] == n][["Date", "Strategy", "Value", "Cash"]], v], ignore_index=True)
+                    v = concat_rows([old[old["Strategy"] == n][["Date", "Strategy", "Value", "Cash"]], v])
                 v = v.assign(Date=pd.to_datetime(v["Date"])).drop_duplicates("Date", keep="last").set_index("Date").sort_index()
                 hh = pd.DataFrame([r for r in hold if r["Strategy"] == n], columns=["Date", "Strategy", "Symbol", "Weight", "Shares", "Price"])
                 if old_h is not None:
-                    hh = pd.concat([old_h[old_h["Strategy"] == n], hh], ignore_index=True)
+                    hh = concat_rows([old_h[old_h["Strategy"] == n], hh])
                 hh = hh.assign(Date=pd.to_datetime(hh["Date"])).drop_duplicates(["Date", "Symbol"], keep="last")
                 parts.append((v.loc[v.index >= pd.Timestamp(start)], hh))
             # Equal 50/50 of two dollar accounts (each already starts at START_CASH).
@@ -1196,7 +1197,7 @@ def update_strategies(sig=None, facts=None, earnings=None, bench=None, bars=None
                                      (hold_path, hold, old_h,
                                       ["Date", "Strategy", "Symbol", "Weight", "Shares", "Price", "Cost", "PnL_$"])):
             new = pd.DataFrame(new, columns=cols_)    # all-cash days add no holdings rows: keep the columns (no KeyError)
-            out = pd.concat([prior, new], ignore_index=True) if prior is not None else new
+            out = concat_rows([prior, new]) if prior is not None else new
             out = out.assign(Date=pd.to_datetime(out["Date"])).sort_values("Date", kind="stable")   # by day, registry order
             out.assign(Date=out["Date"].dt.strftime("%Y-%m-%d")).pipe(db.to_csv, p, index=False)
     return len(rows)
@@ -1282,7 +1283,7 @@ def record(account=None, now=None, path=DAILY_CSV):
     old = _read(path, dtype={"Date": str})
     new = pd.DataFrame([row])
     if old is not None and (old["Date"] != row["Date"]).any():
-        new = pd.concat([old[old["Date"] != row["Date"]], new], ignore_index=True)
+        new = concat_rows([old[old["Date"] != row["Date"]], new])
     new[DAILY_COLS].pipe(db.to_csv, path, index=False)
     return row
 
@@ -1416,14 +1417,14 @@ def provisional(values, bench=None, hold_path=HOLDINGS_CSV, bars_path=None):
                 p = px.reindex(mine.index).fillna(mine["Price"])     # no bar that day: its last saved price
                 rows.append({"Date": d, "Strategy": name, "Value": cash + float((mine["Shares"] * p).sum()), "Cash": cash,
                              "Provisional": True})
-    out = pd.concat([v.assign(Provisional=False), pd.DataFrame(rows)], ignore_index=True) if rows else v
+    out = concat_rows([v.assign(Provisional=False), pd.DataFrame(rows)]) if rows else v
     # Catch QQQ/SPY up from bars even when strategy values are already on the latest close (bench CSV often lags).
     if bench is not None and len(bench):
         bb = bench.assign(Date=pd.to_datetime(bench["Date"]))
         extra = close_all[[s for s in ("QQQ", "SPY") if s in close_all.columns]]
         extra = extra[extra.index > bb["Date"].max()]
         if len(extra.columns) and len(extra):
-            bench = pd.concat([bb, extra.rename_axis("Date").reset_index()], ignore_index=True)
+            bench = concat_rows([bb, extra.rename_axis("Date").reset_index()])
     return out, bench
 
 def holdings(path=HOLDINGS_CSV, h=None):
