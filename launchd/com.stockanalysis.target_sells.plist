@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Target limit sells: every 15 min; target_sells.py --scheduled idles outside 3:00–19:00 CT market days.
+<!-- Target limit sells: every 15 min; target_sells.py with the scheduled flag idles outside 3:00–19:00 CT market days.
      Places/refreshes DAY+extended_hours limit sells from Reports/target_sells_config.json (e.g. CRL @ 387.68). -->
 <plist version="1.0">
 <dict>

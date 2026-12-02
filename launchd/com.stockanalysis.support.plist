@@ -3,7 +3,7 @@
 <!-- Supporting data refresh (Chirag, Oct 15): company reports (Alpha Vantage), news sentiment (NewsAPI + Finnhub) and
      earnings dates (Finnhub + yfinance), outside the 2:30 PM run. Mon 1:00 PM CT, then 7 min later each weekday (Fri
      1:28 PM), so each NewsAPI run starts more than 24 h after the previous one (the 24 h guard stays as a safety net).
-     run_all.py --support --scheduled starts only on trading days between 12:30 and 2:00 PM CT and never beside a trade
+     run_all.py with support and scheduled flags starts only on trading days between 12:30 and 2:00 PM CT and never beside a trade
      run (a missed slot after a wake waits for the next day); one run at a time (Reports/.support.lock). No RunAtLoad:
      loading it runs nothing. Installed by launchd/install_schedule.sh. -->
 <plist version="1.0">
