@@ -343,7 +343,7 @@ def alerts(data, led=None, now=None):
                                     f"(${last:,.0f}), over the {DAY_LOSS_WARN:.0%} warning line. Nothing was stopped."))
     clock = data.get("clock")
     if clock:
-        server = pd.Timestamp(clock["timestamp"]).to_pydatetime()
+        server = pd.Timestamp(clock["timestamp"]).to_pydatetime(warn=False)
         local = data.get("clock_local") or datetime.now(timezone.utc)
         drift = (local - server).total_seconds()
         if abs(drift) > CLOCK_DRIFT_SECS:
