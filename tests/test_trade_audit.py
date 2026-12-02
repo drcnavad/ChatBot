@@ -280,6 +280,21 @@ finally:
 src = open(os.path.join(ROOT, "trade_audit.py")).read()
 check("trade_audit.py never places or cancels orders (reads only through PaperAccount._get)",
       not any(w in src for w in ("submit_order", "cancel_order", "method=\"POST\"", "TradingClient", "requests.post", "paper_trading_client")))
+# one row per alert key: a key repeated in one batch, and audits running at the same moment
+dup = [{"Level": "warning", "Key": "untracked|ZZZ", "Check": "ZZZ held"}] * 2 + [{"Level": "warning", "Key": "slippage|o9", "Check": "o9"}]
+sp = os.path.join(TMP, "dup_state.json")
+got = ta.new_alerts(dup, NOW, sp)
+check("same key twice in one batch: reported once; a different key still reported", [x["Key"] for x in got] == ["untracked|ZZZ", "slippage|o9"], got)
+check("...and nothing the second time", ta.new_alerts(dup, NOW, sp) == [])
+check("a NEW key after those is still reported (nothing hidden)",
+      [x["Key"] for x in ta.new_alerts(dup + [{"Level": "failed", "Key": "unreadable|2026-10-03", "Check": "x"}], NOW, sp)] == ["unreadable|2026-10-03"])
+import subprocess  # noqa: E402
+sp2 = os.path.join(TMP, "race_state.json")
+code = ("import sys, json, trade_audit as ta; from datetime import datetime; from zoneinfo import ZoneInfo; "
+        "n = ta.new_alerts([{'Level': 'warning', 'Key': 'untracked|RACE', 'Check': 'x'}], datetime(2026, 10, 3, 12, tzinfo=ZoneInfo('America/Chicago')), sys.argv[1]); print(len(n))")
+procs = [subprocess.Popen([sys.executable, "-c", code, sp2], cwd=ROOT, stdout=subprocess.PIPE, text=True) for _ in range(6)]
+counts = [int(p_.communicate()[0].strip() or -1) for p_ in procs]
+check("6 audits at the same moment on one state file: exactly one reports the alert", sorted(counts) == [0, 0, 0, 0, 0, 1], counts)
 check("the real run log was not touched", os.environ["STOCK_ANALYSIS_RUN_LOG"].startswith(TMP))
 print(f"\n{len(FAIL)} failed" if FAIL else "\nTRADE AUDIT OK")
 sys.exit(1 if FAIL else 0)

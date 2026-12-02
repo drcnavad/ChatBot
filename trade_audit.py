@@ -407,20 +407,27 @@ def report(data=None, now=None, pending=None, stop_state=None, picks=None):
             "errors": data.get("errors", [])}
 
 def new_alerts(items, now=None, state_path=None):
-    """The warning / failed items not reported before (state file: key -> first reported date; kept 60 days)."""
+    """The warning / failed items not reported before (state file: key -> first reported date; kept 60 days).
+    One row per key: a key repeated inside `items` counts once, and two audits running at the same moment (the 30-minute job
+    overlapping a manual run) take turns on the state file under a lock, so the second one sees what the first reported."""
+    import fcntl
     now, state_path = now or datetime.now(CT), state_path or STATE_JSON
-    state = _read_json(state_path)
-    seen = state.get("reported", {}) if isinstance(state, dict) else {}
-    cut = (now - timedelta(days=60)).date().isoformat()
-    seen = {k: v for k, v in seen.items() if str(v) >= cut}
-    fresh = [a for a in items if a["Level"] in ("warning", "failed") and a["Key"] not in seen]
-    for a in fresh:
-        seen[a["Key"]] = now.date().isoformat()
     os.makedirs(os.path.dirname(state_path), exist_ok=True)
-    tmp = state_path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"reported": seen, "last_run": now.isoformat(timespec="seconds")}, f, indent=1)
-    os.replace(tmp, state_path)
+    with open(state_path + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = _read_json(state_path)
+        seen = state.get("reported", {}) if isinstance(state, dict) else {}
+        cut = (now - timedelta(days=60)).date().isoformat()
+        seen = {k: v for k, v in seen.items() if str(v) >= cut}
+        fresh = []
+        for a in items:
+            if a["Level"] in ("warning", "failed") and a["Key"] not in seen:
+                seen[a["Key"]] = now.date().isoformat()      # marked at once: a repeat in this batch is not new
+                fresh.append(a)
+        tmp = state_path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"reported": seen, "last_run": now.isoformat(timespec="seconds")}, f, indent=1)
+        os.replace(tmp, state_path)
     return fresh
 
 def log_alerts(items, now=None, state_path=None):
