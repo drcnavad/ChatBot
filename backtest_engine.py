@@ -81,7 +81,7 @@ WINNER = {
     # paper lines with their own QQQ filter read (forward_test.REGIME_SCALE).
     "regime_symbol": "QQQ",
     "stretch_ma": 10,       # a stock more than stretch_max above its stretch_ma-day average is not newly bought
-    "stretch_max": 0.15,    # (held ones kept). 20-day average until Nov 30, 2026; 10-day from Fri Dec 4 (Chirag)
+    "stretch_max": 0.15,    # (held ones kept, not topped up; leftover weight stays cash). 20-day until Nov 30, 2026; 10-day from Fri Dec 4 (Chirag)
     "min_score": 0.0,       # only stocks with a score above 0 can be picked
     "sector_cap": 0.4,      # max floor(0.4 x n) per sector = 4 with 10 stocks (replacements too)
     # Equal weight 1/n per stock, then MAX_WEIGHT (15% of equity); leftover cash stays cash.
@@ -134,7 +134,7 @@ def winner_label(n_stocks):
     if S.get("halves"):
         return (f"RS-S-U{n_stocks}", "Live: Short-term relative strength, skip stretched buys (from Fri Nov 6, 2026) - "
                 "10/21/63-day relative strength (63-day x2 from Nov 6), top 10 (max 4 per sector) equal weight (~9.9%), 99% invested (no QQQ filter from Dec 4), Fridays only (no Mon-Thu trades); "
-                f"a stock more than {S.get('stretch_max', 0.15):.0%} above its {S.get('stretch_ma', 10)}-day average is not newly bought (held ones kept); blocked picks replaced down to rank 20 "
+                f"a stock more than {S.get('stretch_max', 0.15):.0%} above its {S.get('stretch_ma', 10)}-day average is not newly bought (held ones kept, not topped up); blocked picks replaced down to rank 20 "
                 f"({n_stocks} stocks)")
     if S.get("score") == "low_vol" and S.get("calendar") == "monthly":
         tag = f"LV-M-U{n_stocks}"
@@ -1137,13 +1137,15 @@ def earnings_note(days, d):
     return f"earnings {when} ({pd.Timestamp(d) + pd.Timedelta(days=days):%a %b %d})"
 
 # ----------------------------------------------------------------------------- simulator
-def simulate(open_w, close_w, target, start, end=None, rebalance=None, cost=COST, band=None, block=None):
+def simulate(open_w, close_w, target, start, end=None, rebalance=None, cost=COST, band=None, block=None, stretch=None):
     """Share-based daily simulation.
 
     band (live rule from 2026-09-28, WINNER['rebalance_band']): when given, the fills follow the CURRENT live planner -
     at a weekly rebalance (``rebalance`` True on the decision day) every held pick is brought back to its target unless it
     is within band x equity of it; on other decision days only adds and exits are traded. ``block`` (days until earnings, earnings_days_ahead; NaN = none): a held
-    pick with earnings in the window is never bought up. band=None keeps the rule described below (adds and exits only).
+    pick with earnings in the window is never bought up. ``stretch`` (bool frame, True = stretched that session): a held
+    stretched pick is never bought up (Dec 3, 2026; leftover target weight stays cash; a trim still goes through).
+    band=None keeps the rule described below (adds and exits only).
     Trim fix (with a band): when new buys would not fit (end above max(sum of targets, LIVE_INVESTED) or above the cash),
     band-held picks above target are trimmed toward their target first - the same rule as paper_trade._trim_band_holds.
 
@@ -1178,6 +1180,7 @@ def simulate(open_w, close_w, target, start, end=None, rebalance=None, cost=COST
     REB = (rebalance.reindex(dates).astype("boolean").fillna(False).to_numpy(bool) if rebalance is not None
            else np.zeros(len(dates), bool))
     BLK = block.reindex(index=dates, columns=cols).to_numpy(float) if block is not None else None
+    ST = (stretch.reindex(index=dates, columns=cols).fillna(False).to_numpy(bool) if stretch is not None else None)
     N = len(cols)
     # B-4: last session with a real open per symbol; a held symbol past that point is delisted.
     last_open = np.where(~np.isnan(O), np.arange(len(dates))[:, None], -1).max(axis=0)
@@ -1224,6 +1227,8 @@ def simulate(open_w, close_w, target, start, end=None, rebalance=None, cost=COST
             move = held & (np.abs(tgt - shares) * np.nan_to_num(o) > band * V)
             if BLK is not None:                          # earnings soon: a held pick is not bought up
                 move &= ~((tgt > shares) & ~np.isnan(BLK[t - 1]))
+            if ST is not None:                           # held stretched: not bought up (trim still moves)
+                move &= ~((tgt > shares) & ST[t - 1])
             desired[move] = tgt[move]
             # Trim fix (live from 2026-10-02, paper_trade._trim_band_holds): when the buys would end the book above the cap
             # (max(sum of targets, LIVE_INVESTED), <= 100%) or not fit the cash, band-held picks above target are trimmed

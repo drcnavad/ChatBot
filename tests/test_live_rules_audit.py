@@ -64,6 +64,22 @@ check("band: without the earnings block the underweight pick is bought up on Mon
       (r_free["exposure"].loc["2026-09-28"], r_blk["exposure"].loc["2026-09-28"]))
 check("band: with earnings in the window it is NOT bought up before earnings", n_blk == 0, n_blk)
 
+# held stretched: same as earnings — not bought up; leftover target weight stays cash; a trim still goes through
+st = pd.DataFrame(False, index=dates, columns=cols)
+st.loc["2026-09-25", "AAA"] = True
+r_st = be.simulate(px2, px2, tgt, "2026-09-22", rebalance=weekly, cost=0.0, band=0.01, stretch=st)
+n_st = (r_st["trades"]["Symbol"] == "AAA").sum()
+check("band: a held stretched underweight pick is NOT bought up", n_st == 0, n_st)
+check("band: stretch no-top-up leaves more cash than an unblocked top-up",
+      r_free["exposure"].loc["2026-09-28"] > r_st["exposure"].loc["2026-09-28"] + 0.05,
+      (r_free["exposure"].loc["2026-09-28"], r_st["exposure"].loc["2026-09-28"]))
+# overweight + stretched: still trimmed (use the +50% AAA path, stretch True on that Friday)
+st_trim = pd.DataFrame(False, index=dates, columns=cols)
+st_trim.loc["2026-09-25", "AAA"] = True
+r_st_trim = be.simulate(px, px, tgt, "2026-09-22", rebalance=weekly, cost=0.0, band=0.01, stretch=st_trim)
+check("band: a held stretched overweight pick is still trimmed",
+      "trim" in r_st_trim["trades"]["Kind"].tolist(), r_st_trim["trades"]["Kind"].tolist())
+
 # a mid-week weight change alone (no replacement, no exit) is never traded: the band applies only at the Friday rebalance
 tgt3 = tgt.copy()
 tgt3.loc["2026-09-30":"2026-10-01", "BBB"] = 0.2

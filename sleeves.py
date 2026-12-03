@@ -3,7 +3,8 @@
 Live from Fri Nov 6, 2026 (Chirag; locked ~12 weeks, to ~Jan 29, 2027): 100% forward_test.py's "Short-term relative
 strength, skip stretched buys" - relative strength over 10/21/63 days (63-day x2 from Nov 6), top 10 equal weight (max 4 per sector), Friday rebalance only (the
 week's last session; no Mon-Thu trades since Nov 4). A stock more than 15% above its 10-day average (20-day until
-Nov 30, 2026) is not newly bought (a held one in the top 10 is kept; held = this ledger). Blocked picks (earnings within
+Nov 30, 2026) is not newly bought (a held one in the top 10 is kept but not topped up; leftover target weight stays cash;
+held = this ledger). Blocked picks (earnings within
 5 days, do_not_buy) are replaced by the next eligible, not stretched stock ranked 20 or better. do_not_sell never sold.
 
 Sizing: equal weight (equity × 0.99) / n per stock, then capped at 15% of equity (backtest_engine.MAX_WEIGHT), whatever
@@ -86,7 +87,7 @@ def targets(h, inp=None):
     inp = inp or inputs()
     key = (h, id(inp))
     if key not in _TARGETS:
-        if "held" not in inp:                             # live holdings: a held stretched pick is kept (cool_buys)
+        if "held" not in inp:                             # live holdings: a held stretched pick is kept, not topped up (cool_buys)
             led = load_ledger()
             inp["held"] = set((led or {}).get("halves", {}).get(h, {}).get("shares", {}))
         _TARGETS[key] = ft.strategy_targets(_cfg(h), inp)
@@ -449,7 +450,8 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
                   max_rank=20, sector_cap=0.4, max_weight=None, skipped_out=None, quiet=False):
     """Shared membership + sizing for live replace_blocked_new_slots and forward_test.cool_buys.
 
-    Keep a held name even if it is stretched or ranked worse than max_rank. Drop an unheld starting pick if it is
+    Keep a held name even if it is stretched or ranked worse than max_rank (live then does not top it up; see half_plan).
+    Drop an unheld starting pick if it is
     ranked worse than max_rank, stretched, blocked, soon to report earnings, unpriced, or would break the sector cap
     (floor(sector_cap * n_picks); missing sector = unique per symbol). Fill remaining slots from rank order with the
     same gates. If the book is longer than n_picks, keep the best-ranked n (a held name worse than max_rank stays when
@@ -548,6 +550,25 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
     return {s: slot for s in book}
 
 
+
+def held_stretch_note():
+    """Reason put on a held stretched name so build_orders will not top it up (a trim or exit still goes through)."""
+    import backtest_engine as be
+    ma = int(be.WINNER.get("stretch_ma", 10))
+    mx = float(be.WINNER.get("stretch_max", 0.15))
+    return f"stretched >{mx:.0%} above {ma}-day avg (held: not topped up)"
+
+
+def stretched_on(h, d, inp):
+    """Symbols flagged stretched on session `d` for half h (live: stretched_live, more than 15% over the 10-day average)."""
+    try:
+        sk = _cfg(h).get("stretch", "stretched")
+        cool = inp[sk].loc[d] if inp is not None and _cfg(h).get("cool_buys") and sk in inp and d in inp[sk].index else None
+    except Exception:
+        cool = None
+    return {s for s in (cool.index if cool is not None else []) if bool(cool.get(s, False))}
+
+
 def replace_blocked_new_slots(h, d, names, held, blocked, px, inp, n_picks, invested, skipped_out=None):
     """`n_picks` slots via finalize_book (sector cap, rank-20 new buys, 15% weight cap). Held names stay even if
     stretched or ranked worse than 20; new / swapped-in names must pass the same gates as the forward test."""
@@ -557,12 +578,7 @@ def replace_blocked_new_slots(h, d, names, held, blocked, px, inp, n_picks, inve
     d = pd.Timestamp(d).normalize()
     soon = inp.get("soon") if inp is not None else None
     soon_d = soon.loc[d] if soon is not None and d in soon.index else pd.Series(dtype=bool)
-    try:
-        sk = _cfg(h).get("stretch", "stretched")
-        cool = inp[sk].loc[d] if inp is not None and _cfg(h).get("cool_buys") and sk in inp and d in inp[sk].index else None
-    except Exception:
-        cool = None
-    stretched = {s for s in (cool.index if cool is not None else []) if bool(cool.get(s, False))}
+    stretched = stretched_on(h, d, inp)
     soon_set = {s for s in soon_d.index if bool(soon_d.get(s, False))}
     priced = {s for s, v in (px or {}).items() if _num(v)}
     try:
@@ -608,6 +624,12 @@ def half_plan(h, d, st, px, value, init, inp, no_buy, no_sell, fractional, min_v
         skipped = []
         tw = replace_blocked_new_slots(h, d, list(tw), held_set, blocked, px, inp, n_picks, invested,
                                        skipped_out=skipped)
+        # Held stretched names stay in the book at their slot weight, but are not bought up
+        # (Chirag, Dec 3, 2026). Leftover target weight stays cash; a trim or exit still goes through.
+        # Unheld stretched names are already dropped in finalize_book (not added to tw).
+        for s in list(tw):
+            if s in held_set and s in stretched_on(h, d, inp):
+                blocked.setdefault(s, held_stretch_note())
     tg = pd.DataFrame({"Symbol": list(tw), "Weight": [tw[s] for s in tw], "Price": [px.get(s) for s in tw]})
     stat = {s: ("hold" if s in st["shares"] else "add") for s in tw}
     o = pt.build_orders(tg, value, st["shares"], px, min_value=min_value, fractional=fractional, statuses=stat,

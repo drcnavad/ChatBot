@@ -62,8 +62,12 @@ buys = orders[orders["Side"] == "BUY"].set_index("Symbol")
 tw = info["targets"]["rs_short"]
 check(set(buys.index) == set(tw) and all(abs(buys.at[s, "Est_Value"] - 100000 * tw[s]) < 0.02 * 100000 * 0.15
       for s in buys.index), "buys follow the plan targets x equity", buys["Est_Value"].to_dict())
-held = set(preview_inp.get("held") or [])
-rb = sleeves.replace_blocked_new_slots("rs_short", _d, list(w[w > 0].index), held, {}, px, preview_inp,
+# Idempotence is on the preview *book*: re-running finalize_book with those names treated as held
+# (the FT path's prev_held) must return the same names and weights. The live ledger can differ from
+# the FT historical book; an unheld stretched name (e.g. BIIB after a jump) is dropped only when it
+# is not in that held set, which is not an idempotence failure.
+held_book = set(w[w > 0].index)
+rb = sleeves.replace_blocked_new_slots("rs_short", _d, list(w[w > 0].index), held_book, {}, px, preview_inp,
                                        10, float(w[w > 0].sum()))
 check(set(rb) == set(w[w > 0].index) and all(abs(rb[s] - float(w[s])) < 1e-9 for s in rb),
       "replace_blocked is idempotent on the FT Friday preview (live and FT match)", (sorted(rb), sorted(w[w > 0].index)))

@@ -340,8 +340,9 @@ def build_orders(targets, account_size, positions=None, prices=None, min_value=1
     fractional=True, always rounded down - a buy never exceeds its weight).
     No-trade band: a target holding whose value is within `band` x account_size of its target
     (1 percentage point by default) is left alone.
-    `blocked` {SYMBOL: note}: picks with earnings soon (earnings_blocked): not newly bought (SKIP row)
-    and, if owned, not topped up (HOLD instead of BUY); a trim SELL still goes through.
+    `blocked` {SYMBOL: note}: picks with earnings soon, or a held stretched name (sleeves.half_plan):
+    not newly bought (SKIP row) and, if owned, not topped up (HOLD instead of BUY); a trim SELL still goes through.
+    Leftover target weight stays cash (not redistributed).
     Positions not in the targets (sell signals, or a stock removed from sector_mapping) are sold completely (no band).
     Trim fix (2026-10-01): when there are new buys and the plan would end above INVESTED_CAP (99%) of `account_size`, or
     the buys would not fit the cash (account_size - held value + planned sells, less the 1% CASH_CUSHION), band-held

@@ -230,10 +230,10 @@ STRATEGIES = [
     dict(name=COLD_COOL, **{**NOW, "score": "rs_short_cold", "sleeve": False},
          select=PLAIN, calendar="weekly", cool_buys=True, group="rs",
          rule="Nov 4, 2026 (Chirag): the line above, and a stock more than 8% above its 20-day average "
-              "is not newly bought (a held one is kept); the next ranks fill the 10 slots."),
+              "is not newly bought (a held one is kept, not topped up); the next ranks fill the 10 slots."),
     dict(name=LIVE_COOL, **LIVE_CFG,
          rule="Live from Fri Nov 6, 2026 (Chirag): Short-term relative strength over 10/21/63 days with the 63-day counted double, top 10 equal weight (max 4 per sector), "
-              "99% invested whatever QQQ does, Fridays only; a stock more than 15% above its 10-day average is not newly bought (a held one in the top 10 is kept); "
+              "99% invested whatever QQQ does, Fridays only; a stock more than 15% above its 10-day average is not newly bought (a held one in the top 10 is kept, not topped up; leftover target weight stays cash); "
               "the next ranks fill the 10 slots. do_not_buy never bought. Nov 30, 2026 (Chirag): the QQQ half-cash filter removed and the "
               "stretch rule moved from the 20-day to the 10-day average; this line was replayed from Oct 29 with these rules."),
     dict(name="Live, score-weighted", **LIVE_CFG_NOV30, score_weight=True,
@@ -942,7 +942,8 @@ def cool_buys(w, score, ok, stretched, weekly, held=None, n_picks=10, sector_cap
     """Rebalance days (including the first): rebuild the book with sleeves.finalize_book so the forward-test live line
     matches live sizing (rank-20 new buys, sector cap on swapped-in slots, 15% weight cap, drop unheld starting picks
     worse than rank 20). A held name (previous day's book, plus `held` on the last day — live: the ledger) is kept even
-    if stretched or ranked worse than max_rank. Other days keep the last rebalance's book."""
+    if stretched or ranked worse than max_rank. Live then does not top up a held stretched name (half_plan / update_strategies);
+    leftover target weight stays cash. Other days keep the last rebalance's book."""
     import sleeves
     W = w.to_numpy(float).copy()
     cols = list(w.columns)
@@ -1148,6 +1149,11 @@ def update_strategies(sig=None, facts=None, earnings=None, bench=None, bars=None
         soon = inp.get("soon") if not cfg.get("weights") and cfg.get("earnings", "winner") is not None else None
         soon = (pd.DataFrame(False, index=todo, columns=cols) if soon is None else
                 soon.reindex(index=todo, columns=cols, fill_value=False).astype(bool))   # live: held, earnings soon: not topped up
+        stretch_flag = None
+        if cfg.get("cool_buys"):
+            sk = cfg.get("stretch", "stretched")
+            if sk in inp:
+                stretch_flag = inp[sk].reindex(index=todo, columns=cols, fill_value=False).fillna(False).astype(bool)
         for d in todo:
             px = close.loc[d].reindex(cols).fillna(last_px)  # a stock gone from the list keeps its last saved price
             at_open = opens.loc[d][(shares > 0) & opens.loc[d].notna()]
@@ -1161,8 +1167,10 @@ def update_strategies(sig=None, facts=None, earnings=None, bench=None, bars=None
             if changed.any() or full[d]:   # like live: the names whose target changed (all of them on a rebalance day)
                 held_w = shares * px / value if value > 0 else zero
                 in_band = (wd > 0) & (shares > 0) & ((held_w - wd).abs() <= BAND)   # held and within 1 point: left alone
-                move = (changed | (full[d] & ((wd > 0) | (shares > 0)))) & ~in_band \
-                    & ~(soon.loc[d] & (shares > 0) & (wd > held_w))                  # earnings soon: not bought up
+                no_topup = soon.loc[d] & (shares > 0) & (wd > held_w)               # earnings soon: not bought up
+                if stretch_flag is not None:
+                    no_topup = no_topup | (stretch_flag.loc[d] & (shares > 0) & (wd > held_w))  # held stretched: not topped up
+                move = (changed | (full[d] & ((wd > 0) | (shares > 0)))) & ~in_band & ~no_topup
                 for m in (move, move | (in_band & (held_w > wd))):  # no cash for the buys: band holds above target trimmed
                     cost = 0.0
                     for _ in range(6):        # 0.1% of the dollars actually traded (the buys are sized after the cost)
