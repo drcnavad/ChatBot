@@ -36,7 +36,9 @@ Keys live in `.env` (`ALPACA_LIVE_KEY_ID` / `ALPACA_LIVE_SECRET_KEY`, never prin
 fill. `Reports/sleeve_ledger.json` keeps the line's share count per symbol and its cash. A queued buy (`Reports/live_pending_orders.json`) shows as "Pending order", never as a
 holding. There is no `my_positions.csv` any more.
 
-**Removing a stock** (Oct 19, 2026): comment it out of `stock_symbols` in `sector_mapping.py`. It leaves the rankings,
+**Adding / removing a stock** (Dec 12, 2026): the list is the table `symbols.json` (one line per symbol: sector, name, news aliases, list), read by `sector_mapping.py`. Use `python manage_symbols.py add SYM --sector X --name "..."`, `remove SYM [--to-fundamentals]`, `block SYM` / `unblock SYM` (do_not_buy) or `list`; it backfills the bars of a new stock and checks the result, and refuses to run while `run_all.py` / `pipeline_watchdog.py` runs or on Friday 2:25-2:50 PM CT.
+
+**Removing a stock** (Oct 19, 2026): take it off the stock list (`manage_symbols.py remove`). It leaves the rankings,
 the dashboard lists and the forward test at once. If the account still holds it, it is no target at the next 2:30 PM CT decision (the
 rankings keep only `tradable_symbols`), so it is sold and never rebought; until then it stays in
 `Reports/sleeve_ledger.json` (not an orphan) and is priced from Alpaca market data. Removed Oct 19: PG, EMR, PFE, plus ECL, SHW, NUE, URI, SHOP, PEP, VMC, CRCL, ETN (not held).
@@ -82,7 +84,7 @@ python manual_trade.py blocks                                   # list active bl
 | `alpaca_paper.py` | Read-only Alpaca client (GET only). |
 | `earnings_stop.py`, `trade_audit.py`, `tax_lots.py` | Earnings-day stop (on), trade audit, tax lots. |
 | `forward_test.py`, `forward_combos.py` | Forward test of the account and every paper strategy (`ft.STRATEGIES`; the live one is `ft.LIVE`), recorded by the 3:05 PM CT after-close step. |
-| `sector_mapping.py` | The stock list (84 stocks + QQQ), sectors, `do_not_buy` / `do_not_sell`. |
+| `symbols.json`, `sector_mapping.py`, `manage_symbols.py` | The stock table (stocks + QQQ, fundamentals-only names, sectors, names, news aliases), the lists derived from it, `do_not_buy` / `do_not_sell`; `manage_symbols.py` edits the table safely. |
 | `main_signal_analysis.ipynb` (+ 3 support notebooks) | Signals → `Reports/signal_analysis.csv`, `strategy_picks.csv`, ... (Chirag edits these; leave them alone). |
 
 State files in `Reports/`: `sleeve_ledger.json`, `live_pending_orders.json` (9 AM rests), `manual_orders.json`,

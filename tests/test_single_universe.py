@@ -1,4 +1,4 @@
-"""sector_mapping.py is the ONLY place the stock list lives (Chirag, 2026-10-01: "I will keep adding and removing stocks in
+"""symbols.json (read by sector_mapping.py) is the ONLY place the stock list lives (Chirag, 2026-10-01: "I will keep adding and removing stocks in
 sector mapping ... all files should use that updated list"). Fails when any other file has its own universe:
 
   1. a list / set / tuple literal holding >= 5 tickers of the stock list (sector_mapping.tradable_symbols +
@@ -31,13 +31,10 @@ def check(name, ok, detail=""):
     if not ok:
         FAIL.append(name)
 
-REMOVED_2026_10_01 = {"ADBE", "AFRM", "MU", "SOFI", "MDB", "MSTR"}       # must not reappear as a hidden list either
+REMOVED_2026_10_01 = {"ADBE", "AFRM", "SOFI", "MDB", "MSTR"}       # must not reappear as a hidden list either (MU re-added Dec 11, 2026, Chirag)
 TICKERS = set(sm.tradable_symbols) | set(sm.fundamentals_symbols) | REMOVED_2026_10_01
 # per-stock METADATA (keyed by symbol, not a universe: a symbol missing here falls back to sector_mapping), allowed by name
-ALLOWED_NAMES = {
-    ("sentiment_analysis.ipynb", "AMBIGUOUS_TICKERS"),     # tickers that are also English words (news search hygiene)
-    ("sentiment_analysis.ipynb", "ALIASES"),               # curated news search names; fallback = sector_mapping.symbol_name
-}
+ALLOWED_NAMES = set()     # none: the news aliases / ambiguous tickers now live in symbols.json (read by sector_mapping)
 SKIP_FILES = {"sector_mapping.py", os.path.join("tests", "test_single_universe.py")}
 
 def sources():
@@ -132,6 +129,21 @@ check("removed stocks are gone from the stock list and the fundamentals list",
       REMOVED_2026_10_01 & set(sm.fundamentals_symbols))
 check("fundamentals extras are only names outside the stock list", not (set(sm.fundamentals_extra) & set(sm.stock_symbols)),
       set(sm.fundamentals_extra) & set(sm.stock_symbols))
+# --- the symbol table (symbols.json) is the source of every derived list and map --------------------------------------
+_tab = sm.SYMBOLS
+check("table: stock_symbols / fundamentals_extra / symbol_sector / symbol_name are derived from symbols.json",
+      sm.stock_symbols == [s for s, e in _tab.items() if e.get("tradable")]
+      and sm.fundamentals_extra == [s for s, e in _tab.items() if e.get("fundamentals") and not e.get("tradable")]
+      and sm.symbol_sector == {s: e["sector"] for s, e in _tab.items()} and sm.symbol_name == {s: e["name"] for s, e in _tab.items()})
+check("table: no duplicate in the stock list or in the fundamentals extras",
+      len(sm.stock_symbols) == len(set(sm.stock_symbols)) and len(sm.fundamentals_extra) == len(set(sm.fundamentals_extra)))
+check("table: every stock and fundamentals name has a company name and a sector with an ETF",
+      all(_tab[s]["name"] and _tab[s]["sector"] in sm.sector_etfs.values() for s in sm.fundamentals_symbols),
+      [s for s in sm.fundamentals_symbols if _tab[s]["sector"] not in sm.sector_etfs.values()])
+check("table: ambiguous tickers and aliases only for symbols in the table (or alias_only)",
+      sm.AMBIGUOUS_TICKERS <= set(_tab) and set(sm.ALIASES) <= set(_tab) | set(json.load(open(os.path.join(ROOT, "symbols.json")))["alias_only"]))
+check("news universe: do_not_buy names never reach the news fetch",
+      not (set(sm.do_not_buy) & set(run_all.news_symbols(held=[]))))
 check("news call counts: news_symbols() capped at N_CALLS (NEWS_CAP)", len(run_all.news_symbols(held=[])) <= run_all.N_CALLS == run_all.NEWS_CAP
       and run_all.N_CALLS <= run_all.NEWS_DAILY_LIMIT
       and f"NewsAPI {run_all.N_CALLS}" in run_all.EXPECTED_CALLS["sentiment"], run_all.EXPECTED_CALLS)
@@ -146,7 +158,7 @@ import tempfile  # noqa: E402
 _nb = json.load(open("company_report_processing.ipynb", encoding="utf-8"))
 _cell = "".join(next(c for c in _nb["cells"] if c.get("cell_type") == "code")["source"])
 _keep = [sm.tradable_symbols[0], sm.fundamentals_extra[0]]
-_syms = _keep + ["MU", "ZZZZ"]
+_syms = _keep + ["ADBE", "ZZZZ"]   # ADBE = a removed stock (MU was re-added Dec 11, 2026)
 _old_dir = sm.REPORTS_DIR
 with tempfile.TemporaryDirectory() as _d:
     be.pd.DataFrame({"Symbol": _syms, "FiscalDateEnding": "2026-06-30", "Date": "2026-07-01", "DateAdded": "2026-07-01",
