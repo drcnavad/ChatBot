@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from dashboard.news_voice import prepare, render_voice, script
 from dashboard.style import show_html
 
 FEEDS = [("CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"),
@@ -223,12 +222,9 @@ def _ago(t):
     m = int((datetime.now(timezone.utc) - t).total_seconds() // 60)
     return "just now" if m < 1 else f"{m}m ago" if m < 60 else f"{m // 60}h ago"
 
-def _news_link(i, said):
-    """One headline link (banner and Latest News): ticker tag, title, source · age; data-say / data-text = what
-    Voice Genie reads (the summarized script and its pre-rendered audio)."""
-    text = script(tag(i), i["title"])
-    return (f'<a class="sa-news-item" href="{html.escape(i["link"], quote=True)}" target="_blank" rel="noopener" '
-            f'data-say="{said.get(text, "")}" data-text="{html.escape(text, quote=True)}">'
+def _news_link(i):
+    """One headline link (banner and Latest News): ticker tag, title, source · age."""
+    return (f'<a class="sa-news-item" href="{html.escape(i["link"], quote=True)}" target="_blank" rel="noopener">'
             f'<span class="sa-news-sym">{html.escape(tag(i))}</span><span class="sa-news-t">{html.escape(i["title"])}</span>'
             f'<span class="sa-news-ago">{html.escape(i["source"])} · {_ago(i["time"])}</span></a>')
 
@@ -245,8 +241,7 @@ def render_news_banner(box):
     n, total = len(pages), len(pages) * SECONDS
     show = 100 / n                                             # each page's share of the cycle, in %
     fade = min(1.5, show / 4)
-    said = prepare([script(tag(i), i["title"]) for i in items])          # the read-aloud audio, rendered in the background
-    item = lambda i: _news_link(i, said)
+    item = _news_link
     rows = "".join(f'<div class="sa-news-page" style="animation-delay:{k * SECONDS}s">{"".join(map(item, pg))}</div>'
                    for k, pg in enumerate(pages))
     css = (f'<style>.sa-news .sa-news-page{{animation:sa-news {total}s linear infinite}}'
@@ -254,7 +249,6 @@ def render_news_banner(box):
            f'{show:.2f}%{{opacity:0;visibility:hidden}}100%{{opacity:0;visibility:hidden}}}}</style>')
     with box:
         show_html(css + f'<div class="sa-news"><span class="sa-news-tag">LIVE NEWS</span><div class="sa-news-box">{rows}</div></div>')
-        render_voice()
 
 @st.cache_data(ttl=600, show_spinner=False)
 def stock_news(sym, limit=10):

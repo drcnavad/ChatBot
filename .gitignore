@@ -34,8 +34,6 @@ docs/
 dashboard/chart_component/plotly.min.js
 data/drawings/
 
-# News read-aloud audio cache (dashboard/news_voice.py)
-dashboard/news_voice/audio/
 
 # Dashboard chatbot trading PIN (salted hash only, set with python chatbot/set_pin.py)
 .chat_pin.json
@@ -50,3 +48,6 @@ data/headlines_cache.json
 data/headlines_cache.json.tmp
 backups/
 data/*.bak*
+# Analyst-note cache (dashboard/ai.py)
+data/ai_notes.json
+data/ai_notes.json.tmp

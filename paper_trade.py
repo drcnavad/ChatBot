@@ -26,7 +26,7 @@ import sys
 import pandas as pd
 import db  # noqa: E402  tables live in SQLite (db.py), not CSV files
 from frames import concat_rows  # noqa: E402  pd.concat with today's dtypes and no FutureWarning
-from tax_lots import _num as _float_or_nan   # one float parser for every account view (_safe_number adapts it)
+from numutil import _num as _float_or_nan   # one float parser for every account view (_safe_number adapts it)
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 PICKS_CSV = os.path.join(PROJECT_ROOT, "Reports", "strategy_picks.csv")

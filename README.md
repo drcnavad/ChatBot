@@ -82,7 +82,7 @@ python manual_trade.py blocks                                   # list active bl
 | `decision_ranks.py` | Rank snapshot per decision (`Reports/decision_ranks.csv`, for the Last decision view). |
 | `trade_records.py` | Record keeping only (no orders): Friday skip reasons, ledger snapshots, plan-vs-fill recap, ops banner, contribution vs QQQ. |
 | `alpaca_paper.py` | Read-only Alpaca client (GET only). |
-| `earnings_stop.py`, `trade_audit.py`, `tax_lots.py` | Earnings-day stop (on), trade audit, tax lots. |
+| `earnings_stop.py`, `trade_audit.py`, `numutil.py` | Earnings-day stop (on), trade audit, the shared float parser (_num). |
 | `forward_test.py`, `forward_combos.py` | Forward test of the account and every paper strategy (`ft.STRATEGIES`; the live one is `ft.LIVE`), recorded by the 3:05 PM CT after-close step. |
 | `symbols.json`, `sector_mapping.py`, `manage_symbols.py` | The stock table (stocks + QQQ, fundamentals-only names, sectors, names, news aliases), the lists derived from it, `do_not_buy` / `do_not_sell`; `manage_symbols.py` edits the table safely. |
 | `main_signal_analysis.ipynb` (+ 3 support notebooks) | Signals → `Reports/signal_analysis.csv`, `strategy_picks.csv`, ... (Chirag edits these; leave them alone). |
@@ -103,7 +103,8 @@ Report tables: every `Reports/*.csv` name in the code is a table in SQLite `data
   `decision_ranks.csv`, rank at the next decision as a preview at the latest close, the previewed next action via
   `sleeves.plan(rebalance=True)` read-only; needs only Alpaca positions + equity, the ranks show even without them),
   Forward test (forward_*.csv: Top 5 consensus, current holdings, chart, leaderboard), Data freshness and settings.
-- **Trading Account:** Live holdings (Alpaca, read-only), Trade audit (live_trade_ledger.csv), Tax view (tax_lots), rules.
+- **Trading Account:** Live holdings (Alpaca, read-only), Trade audit (live_trade_ledger.csv), rules.
+- **Stock Analysis > Generate AI Analysis (Dec 12, 2026):** analyst-note pop-up (`dashboard/ai.py`, display only): rating, thesis, valuation vs fair value, momentum, fundamentals, news, catalysts, risks and live-book status, written from the project tables by the dashboard chat's LLM providers (`chatbot.llm.complete`: GROQ_API_KEY / GEMINI_API_KEY in .env) or, without a working key, by a template; cached per symbol per day in `data/ai_notes.json`.
 
 ## Tests and setup
 ```

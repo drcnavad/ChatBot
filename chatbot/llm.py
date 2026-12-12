@@ -252,6 +252,33 @@ def _call(provider, messages, first=False):
     return r.json()["choices"][0]["message"]
 
 
+def complete(messages, budget=30, skip=("ollama",), post=None):
+    """One plain chat completion (no tools, no trading) through the same providers() list the chat uses (Groq, Gemini, ...).
+    The dashboard's analyst-note pop-up uses it. Returns {"text", "provider", "model"} or None when no provider answered
+    within budget seconds in total. The local ollama model is skipped unless asked for (it can be slow to load)."""
+    post = post or requests.post
+    deadline = time.time() + budget
+    for prov in providers():
+        name, url, keyvar, model, timeout = prov
+        left = deadline - time.time()
+        if name in skip or left < 3:
+            continue
+        h = {"Content-Type": "application/json"}
+        if keyvar:
+            h["Authorization"] = "Bearer " + _env(keyvar)
+        try:
+            r = post(url, headers=h, timeout=min(timeout, left), json={
+                "model": model, "messages": messages, "temperature": 0.3, "max_tokens": 1800})
+            if r.status_code != 200:
+                raise RuntimeError(f"{name} HTTP {r.status_code}")
+            text = (r.json()["choices"][0]["message"].get("content") or "").strip()
+            if text:
+                return {"text": text, "provider": name, "model": model}
+        except Exception as e:
+            ERRORS.append(f"{name}: {type(e).__name__}: {str(e)[:120]}")
+    return None
+
+
 PIN_WORDS = re.compile(r"[^.\n]*\b(pin|passcode|pin code)\b[^.\n]*[.\n]?", re.I)
 FAKE_ORDER = re.compile(r"confirm below|\b(buy|sell)\s+[\d.,]+\s+shares\b", re.I)
 

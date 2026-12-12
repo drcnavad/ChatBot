@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import db  # noqa: E402  tables live in SQLite (db.py), not CSV files
-from tax_lots import _num as _float_or_nan   # one float parser for every account view (sleeves._num adapts it)
+from numutil import _num as _float_or_nan   # one float parser for every account view (sleeves._num adapts it)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPORTS = os.path.join(ROOT, "Reports")

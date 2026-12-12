@@ -26,7 +26,7 @@ import trade_audit as ta
 import paper_trade as pt
 import sleeves
 import holdings
-from tax_lots import _num as tax_num
+from numutil import _num as tax_num
 import company_report_autofetch as cra
 
 FAIL = []
@@ -92,9 +92,9 @@ json.dump({"pid": os.getpid(), "at": datetime.now(CT).isoformat()}, open(mine, "
 ra.release_trade_lock(mine)
 check("trade lock: your own lock is released", not os.path.exists(mine))
 
-# 8. One float parser (tax_lots._num), thin adapters elsewhere.
+# 8. One float parser (numutil._num), thin adapters elsewhere.
 import math
-check("helpers: tax_lots._num", tax_num("3.5") == 3.5 and math.isnan(tax_num("x"))
+check("helpers: numutil._num", tax_num("3.5") == 3.5 and math.isnan(tax_num("x"))
       and math.isnan(tax_num(float("inf"))) and math.isnan(tax_num(None)))
 check("helpers: sleeves._num = positive-or-None",
       sleeves._num("3.5") == 3.5 and sleeves._num("-1") is None and sleeves._num("x") is None

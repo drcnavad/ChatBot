@@ -1,5 +1,5 @@
 """Trading Account tab: live Alpaca holdings (read-only GETs, at most once a minute in market hours) and the
-per-run holdings read the tax view and trade audit reuse."""
+per-run holdings read the trade audit reuses."""
 import os
 from datetime import datetime
 
@@ -75,7 +75,7 @@ def new_run():
     st.session_state["_run_holdings"] = {}
 
 def _run_holdings():
-    """This run's live holdings read: set by render_live_holdings, reused by the tax view and trade audit."""
+    """This run's live holdings read: set by render_live_holdings, reused by the trade audit."""
     return st.session_state.setdefault("_run_holdings", {})
 
 def holdings_this_run():
@@ -160,37 +160,11 @@ def _computed_ranks(day):
 def _computed_rank(sym, day):
     return _computed_ranks(day).get(sym)
 
-@st.cache_data(ttl=900, show_spinner=False)
-def _rank_now_full():
-    """(as-of text, {symbol: rank}): the live score re-ranked on the latest FINAL close (rank_close, fresh Alpaca daily
-    bars); falls back to sleeves.live_ranks (the signal table's last bar = the 2:30 PM decision price)."""
-    try:
-        import rank_close
-        d, r = rank_close.close_ranks(all_stocks=True)
-        return f"{d:%a %b %-d} close", {s: int(v[0]) for s, v in r.items()}
-    except Exception:
-        try:
-            import sleeves
-            d = sleeves.inputs()["close"].index[-1]
-            return f"{d:%a %b %-d} 2:30 PM", {s: int(v[0]) for s, v in sleeves.live_ranks(all_stocks=True).items()}
-        except Exception:
-            return "", {}
-
-def _rank_now():
-    return _rank_now_full()[1]
-
-def rank_now(sym):
-    """Live RS short-term rank at the latest close (None = not ranked: score <= 0, not eligible or do_not_buy)."""
-    return _rank_now().get(str(sym))
-
 def render_positions(table, data):
     """The holdings table (alpaca_paper.holdings_table) and its caption."""
     table.insert(1, "Rank", pd.array([rank_at_buy(s, d) if not str(s).startswith("Total") else None
                                       for s, d in zip(table["Stock"], table["First bought"])], dtype="Int64"))
-    table.insert(1, "Rank now", pd.array([rank_now(s) if not str(s).startswith("Total") else None
-                                          for s in table["Stock"]], dtype="Int64"))
     table["First bought"] = [f"{d:%a %b %-d, %Y}" if d is not None and d == d else "" for d in table["First bought"]]
-    asof = _rank_now_full()[0]
     t = table.drop(columns=["Weight %"], errors="ignore")   # equal weights: not shown (Oct 21, 2026)
     try:
         from dashboard.data import last_next_earnings
@@ -201,11 +175,7 @@ def render_positions(table, data):
     except Exception:
         pass
     show(t, ["P/L $", "P/L %", "Today %"], fit=True,
-         cols={"Rank now": st.column_config.NumberColumn(f"Rank now ({asof})" if asof else "Rank now", format="%d",
-                                                     help=f"Live RS short-term rank (10/21/63-day, 63 doubled) at the "
-                                                     f"latest completed close: {asof or 'n/a'}. Refreshed from Alpaca "
-                                                     "daily bars; Friday-only rebalance; blank = not ranked (score <= 0)"),
-               "Rank": st.column_config.NumberColumn("Rank at buy", format="%d", help="RS short-term rank on the decision day of its latest buy"),
+         cols={"Rank": st.column_config.NumberColumn("Rank at buy", format="%d", help="RS short-term rank on the decision day of its latest buy"),
                "Shares": st.column_config.NumberColumn(format="%.2f"), "P/L %": SPCT, "Today %": SPCT,
                **dict.fromkeys(("Avg price", "Cost basis", "Market value", "P/L $", "Price"), MONEY)})
 
