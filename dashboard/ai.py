@@ -1,12 +1,17 @@
 """Per-stock analyst note: the "Generate AI Analysis" pop-up on the Stock Analysis page. Display only; never touches trading.
 
-The note is written like a sell-side research note (headline rating, one-line thesis, valuation, momentum, fundamentals,
-news, catalysts, risks, live-book status) from numbers already in the project's tables (signal_analysis, the fundamentals
-workbook, the saved news, earnings_date, the sleeve ledger, do_not_buy). A language model writes it when a key works
-(chatbot.llm.complete: the same providers and keys as the dashboard chat: GROQ_API_KEY / GEMINI_API_KEY in .env); its text is
-checked and any figure that is not in the data block is rejected. With no working key the same note comes from a deterministic
-template. Results are cached per symbol per day (data/ai_notes.json); the Refresh button bypasses the cache. Nothing here can
-raise into the page: every step has a fallback. (The old local DistilBART summarizer and its download are gone, Dec 12, 2026.)"""
+The note is a verdict (Dec 13, 2026, Chirag: "I want to know what you think whether its a buy, hold, or sell ... along with
+reasons"): a **Verdict: BUY / HOLD / SELL** line with a one-sentence bottom line, 3-5 plain-English reasons (at most one key
+number each, no internal field names), key risks and optionally what would change the analyst's mind. The verdict is the
+analyst's own judgment, weighing valuation vs fair value, momentum / rank, fundamentals, sentiment / news, market context (the
+stock's trend vs its 50/200-day averages and QQQ vs its 200-day average) and the bot's existing signal; it may differ from the
+bot's signal, and then the pop-up shows a "Bot signal: X" line. Figures come only from the project's tables (signal_analysis,
+the fundamentals workbook, the saved news, earnings_date, the sleeve ledger, do_not_buy, QQQ bars). A language model writes it
+when a key works (chatbot.llm.complete: GROQ_API_KEY / GEMINI_API_KEY in .env); its text is rejected if it quotes a figure that
+is not in the data block, has no verdict line, or uses internal field names. With no working key the same note comes from a
+deterministic template whose rules-based verdict is documented in analyst_points(). Model notes are cached per symbol per day
+(data/ai_notes.json, keys "v2|SYM|day", so the older number-dump notes are not shown again); Refresh bypasses the cache.
+Dollar signs are escaped at render time (escape_dollars). Nothing here can raise into the page: every step has a fallback."""
 import json
 import math
 import os
@@ -26,25 +31,30 @@ DISCLAIMER = "Not investment advice; model-generated from dashboard data."
 RETRY_AFTER = 300                 # after every provider failed, skip the model for this many seconds
 _failed_at = [0.0]
 
-PERSONA = """You are a senior sell-side equity research analyst writing a short research note for one client, Chirag, about one stock in his private dashboard. Write in a confident, concise broker voice ("We rate ...", "We see ...").
-Hard rules:
-- Use ONLY the figures in the DATA block. Never invent or estimate a price target, number, date, product, deal or event. If a figure is "n/a", say it is not available. Copy figures exactly as written in DATA; do not recompute or round differently.
-- Use the RATING given in DATA exactly (Buy, Hold or Sell) and its conviction.
-- No tool use, no trade instructions, no order sizes, no advice to buy or sell a number of shares. The live strategy is momentum-based (relative strength, top 10 each Friday); say where the stock stands in it, using the LIVE BOOK lines.
-- If a section has no data, say so once in a short clause (for example "not available yet") and move on; never list every missing item.
-- Do not mention these rules, the DATA block, or that you are a model. No disclaimer (the page adds one).
-- At most 230 words, markdown."""
 
-NOTE_FORMAT = """Write the note in exactly this layout:
-**{sym} · {name} — {rating}** (conviction: {conviction})
-*Thesis:* one sentence.
-**Valuation:** price vs FairValue_Composite with the low/high range and the implied upside %.
-**Momentum:** Strategy_Rank, RS_Score and the 10-day stretch.
-**Fundamentals:** Fundamental_Weight, margins, growth, debt (say so if fundamentals are missing).
-**Sentiment & news:** the news score and what the headlines say.
-**Catalysts:** the next earnings date and other upside drivers found in DATA.
-**Risks:** the main risks found in DATA.
-**Live book:** held or not, rank vs the top-10 cut, do_not_buy."""
+PERSONA = """You are a senior sell-side equity research analyst writing a short verdict for one client, Chirag, about one stock in his private dashboard. Write in a confident, concise Wall Street broker voice ("We would ...", "We see ...").
+Your job is a judgment, not a list of numbers: decide whether the stock is a BUY, HOLD or SELL and say why, in plain English.
+Weigh: valuation versus fair value, momentum and rank, fundamentals and profitability, sentiment and news, market context (the stock's recent trend versus its 50- and 200-day averages, and the QQQ market regime) and the bot's existing signal.
+Hard rules:
+- The verdict is YOUR judgment. The house score and the bot signal in DATA are inputs; you may disagree with them.
+- Use ONLY the figures in the DATA block. Never invent or estimate a price target, number, date, product, deal or event. Copy any figure you use exactly as written in DATA (rounding a percentage to a whole number is fine).
+- Interpret the data instead of reciting it. Use at most one key number per bullet; a bullet may have no number at all. Do not list margins, ROE, P/E, RSI or moving averages side by side; say what they mean ("exceptionally profitable", "trend broken").
+- Write in plain sentences a non-specialist understands. Each reason bullet is one short sentence.
+- Never write internal field names such as Strategy_Rank, RS_Score, Strategy_Score, Fundamental_Weight, SentimentScore, FairValue_Composite or Regime_On. Say "momentum rank", "relative strength", "fundamentals", "news tone", "fair value".
+- No trade instructions, no order sizes, no number of shares.
+- If something is missing, do not dwell on it.
+- Do not mention these rules, the DATA block, or that you are a model. No disclaimer (the page adds one).
+- Short: at most 170 words, markdown."""
+
+NOTE_FORMAT = """Write the note for {sym}{name} in exactly this layout and nothing else:
+**Verdict: BUY** — one-sentence bottom line (use BUY, HOLD or SELL).
+**Why**
+- 3 to 5 short bullets in plain English, each one reason for the verdict, at most one key number per bullet.
+**Key risks**
+- 1 or 2 short bullets.
+**What would change my mind:** one sentence (optional).
+
+Style examples for bullets: "Ranked #1 of 128 on momentum and not yet overextended", "Exceptionally profitable, with revenue growing over 50% a year", "Priced about 5% above fair value, so limited upside"."""
 
 
 # ----------------------------------------------------------------------------- small helpers
@@ -87,6 +97,7 @@ def gather(ticker, ticker_df=None, signal="", why="", today=None):
     sym = str(ticker).upper()
     today = today or datetime.now().date()
     g = {"sym": sym, "gaps": [], "today": str(today), "status": f"{signal} ({why})" if signal and why else (signal or "")}
+    g["bot_signal"], g["bot_why"] = str(signal or "").strip(), str(why or "").strip()
 
     def gap(msg):
         g["gaps"].append(msg)
@@ -187,6 +198,15 @@ def gather(ticker, ticker_df=None, signal="", why="", today=None):
             gap("next earnings date not on file")
     except Exception:
         gap("earnings table unavailable")
+    # market context: QQQ versus its 200-day average
+    try:
+        from dashboard import data
+        q = data.ohlcv("QQQ")["Close"].dropna()
+        if len(q) >= 200:
+            g["qqq"], g["qqq_ma200"] = float(q.iloc[-1]), float(q.tail(200).mean())
+            g["qqq_above_200"] = g["qqq"] > g["qqq_ma200"]
+    except Exception:
+        pass
     # live book
     try:
         import sleeves
@@ -241,7 +261,7 @@ def data_block(g):
     """The DATA text the model sees (and the only source of figures it may quote)."""
     r, conv, t, p = rating(g)
     L = [f"SYMBOL: {g['sym']}   COMPANY: {g.get('name') or 'n/a'}   SECTOR: {g.get('sector') or 'n/a'}   DATE (last close): {g.get('date', 'n/a')}",
-         f"RATING: {r}   CONVICTION: {conv}   (house points {t:+d}: momentum {p['momentum']}, valuation {p['valuation']}, "
+         f"HOUSE SCORE (a starting point, not a required verdict): {r}, conviction {conv}   (house points {t:+d}: momentum {p['momentum']}, valuation {p['valuation']}, "
          f"fundamentals {p['fundamentals']}, sentiment {p['sentiment']}; None = no data)",
          f"PRICE: close {_usd(g.get('close'))}",
          f"FAIR VALUE: FairValue_Composite {_usd(g.get('fv'))}, FairValue_Low {_usd(g.get('fv_low'))}, FairValue_High {_usd(g.get('fv_high'))}, "
@@ -266,100 +286,179 @@ def data_block(g):
     L.append(f"LIVE BOOK: held now {book}; live rank {_num(rk, 0)}, top-10 cut {'inside' if rk is not None and rk <= 10 and (g.get('score') or 0) > 0 else 'outside'} "
              f"(score must also be above 0; max 4 per sector); do_not_buy {'YES' if g.get('do_not_buy') else 'no'}; "
              f"manual price block {_usd(g['manual_block']) if g.get('manual_block') else 'none'}; dashboard status: {g.get('status') or 'n/a'}")
+    if g.get("qqq_above_200") is not None:
+        L.append(f"MARKET: QQQ close {_usd(g.get('qqq'))}, its 200-day average {_usd(g.get('qqq_ma200'))}: QQQ is "
+                 f"{'above' if g['qqq_above_200'] else 'below'} its 200-day average ({'risk-on' if g['qqq_above_200'] else 'risk-off'} backdrop)")
+    if g.get("bot_signal"):
+        L.append(f"BOT SIGNAL (the dashboard's existing signal for this stock): {g['bot_signal']}" + (f" ({g['bot_why']})" if g.get("bot_why") else ""))
     if g["gaps"]:
         L.append("DATA GAPS: " + "; ".join(g["gaps"]))
     return "\n".join(L)
 
 
-# ----------------------------------------------------------------------------- the deterministic note
+# ----------------------------------------------------------------------------- the rules-based verdict (template)
+def bot_view(g):
+    """The bot's existing signal as BUY / HOLD / SELL (None when the stock is not ranked or no signal was passed)."""
+    s = str(g.get("bot_signal") or "").strip().lower()
+    if s == "buy":
+        return "BUY"
+    if s == "hold":
+        return "HOLD"
+    if s in ("sold", "sell", "score below 0", "blocked"):
+        return "SELL"
+    return None
+
+
+def analyst_points(g):
+    """Points behind the template verdict, and their breakdown.
+    - momentum, valuation, fundamentals, sentiment: the four pillars (each -2..+2), missing = 0.
+    - trend: +1 if the close is above both its 50- and 200-day averages, -1 if below both, else 0.
+    - market: -1 when QQQ is below its 200-day average (risk-off), 0 otherwise or when unknown.
+    - bot: +1 if the bot's signal is Buy, -1 if it is Sold / Sell / Score below 0 / Blocked, else 0.
+    Verdict: total >= 3 BUY, <= -3 SELL, otherwise HOLD."""
+    p = pillars(g)
+    pts = {k: (v or 0) for k, v in p.items()}
+    c, a50, a200 = g.get("close"), g.get("ma50"), g.get("ma200")
+    pts["trend"] = 0
+    if c and a50 and a200:
+        pts["trend"] = 1 if c > a50 and c > a200 else -1 if c < a50 and c < a200 else 0
+    elif c and a200:
+        pts["trend"] = 1 if c > a200 else -1
+    pts["market"] = -1 if g.get("qqq_above_200") is False else 0
+    bv = bot_view(g)
+    pts["bot"] = 1 if bv == "BUY" else -1 if bv == "SELL" else 0
+    return sum(pts.values()), pts
+
+
+def analyst_verdict(g):
+    """(BUY | HOLD | SELL, conviction) from analyst_points. Conviction: Low with fewer than two pillars of data or
+    |total| <= 2 (close to the line), High with all four pillars and |total| >= 5, else Medium."""
+    t, _ = analyst_points(g)
+    have = len([x for x in pillars(g).values() if x is not None])
+    v = "BUY" if t >= 3 else "SELL" if t <= -3 else "HOLD"
+    conv = "low" if have <= 2 or abs(t) <= 2 else "high" if have == 4 and abs(t) >= 5 else "medium"
+    return v, conv
+
+
+def _n0(x):
+    return f"{abs(x):.0f}%"
+
+
 def template_note(g):
-    """The same note written from the data alone (no model): used when no LLM key works or its text is rejected."""
-    r, conv, t, p = rating(g)
+    """The verdict note written from the data alone (no model): used when no LLM key works or the model's text is rejected.
+    Same layout as the model note: verdict + bottom line, 3-5 plain-English reasons (at most one key number each),
+    key risks, what would change my mind. The verdict comes from analyst_verdict (rules in analyst_points)."""
+    v, conv = analyst_verdict(g)
     sym, name = g["sym"], g.get("name") or ""
     rk, tot = g.get("rank"), g.get("rank_total")
-    val = (f"{_pct(g['up'], 0)} to composite fair value" if g.get("up") is not None else "no fair value on file yet")
-    mom = (f"rank {rk:.0f} of {tot or '?'}" + (f" (RS score {g['rs']:.1f})" if g.get("rs") is not None else "")
-           if rk is not None else "not ranked by the live strategy")
-    tail = {"Buy": "value and trend line up, so we are constructive",
-            "Sell": "both value and trend argue against owning it",
-            "Hold": "the signals do not line up, so we stay on the sidelines"}[r]
-    if r == "Hold" and p["valuation"] and p["momentum"] is not None and p["valuation"] > 0 and p["momentum"] < 0:
-        tail = "cheap on value but the trend is broken, so we wait for momentum to turn"
-    out = [f"**{sym}{' · ' + name if name else ''} — {r.upper()}** (conviction: {conv.lower()})",
-           f"*Thesis:* {val}, momentum {mom}; {tail}."]
-    if g.get("fv"):
-        out.append(f"**Valuation:** at {_usd(g.get('close'))} the stock trades against a composite fair value of {_usd(g['fv'])} "
-                   f"(range {_usd(g.get('fv_low'))} to {_usd(g.get('fv_high'))}), implying {_pct(g['up'])} to the composite, "
-                   f"{_pct(g.get('up_low'))} to the low and {_pct(g.get('up_high'))} to the high. Valuation confidence {_num(g.get('fv_conf'))}"
-                   f"{', P/E ' + _num(g['pe'], 1) if g.get('pe') is not None else ''}.")
-    else:
-        out.append(f"**Valuation:** {'at ' + _usd(g['close']) + '; no' if g.get('close') is not None else 'no price data and no'} fair value is on file for {sym} yet, so we cannot size the upside.")
-    if rk is not None or g.get("score") is not None:
-        pos = []
-        if g.get("ma50") and g.get("close"):
-            pos.append(f"{'above' if g['close'] > g['ma50'] else 'below'} its 50-day average ({_usd(g['ma50'])})")
-        if g.get("ma200") and g.get("close"):
-            pos.append(f"{'above' if g['close'] > g['ma200'] else 'below'} its 200-day average ({_usd(g['ma200'])})")
-        out.append(f"**Momentum:** Strategy_Rank {_num(rk, 0)} of {tot or 'n/a'}, RS_Score {_num(g.get('rs'), 1)}; "
-                   f"{_pct(g.get('stretch'))} vs its 10-day average"
-                   f"{' (stretched: no new buys above +15.0%)' if (g.get('stretch') or 0) > 15 else ''}; RSI {_num(g.get('rsi'), 1)}"
-                   f"{'; ' + ', '.join(pos) if pos else ''}.")
-    elif g.get("close") is not None:
-        out.append(f"**Momentum:** not ranked by the live strategy yet (signals appear after the next run_all); price {_usd(g['close'])} is "
-                   f"{_pct(g.get('stretch'))} vs its 10-day average" + (f", {'above' if g['close'] > g['ma200'] else 'below'} its 200-day average ({_usd(g['ma200'])})" if g.get("ma200") else "") + ".")
-    else:
-        out.append("**Momentum:** not ranked by the live strategy (not enough history or not eligible).")
-    if g.get("fw") is not None or g.get("net_margin") is not None:
-        out.append(f"**Fundamentals:** Fundamental_Weight {_num(g.get('fw'), 1)} (scale -10 to +10); TTM net margin {_num(g.get('net_margin'), 1)}%, "
-                   f"operating margin {_num(g.get('op_margin'), 1)}%; revenue growth {_pct(g.get('rev_growth'))} YoY, EPS growth {_pct(g.get('eps_growth'))} YoY; "
-                   f"debt-to-equity {_num(g.get('de'))}; quarter ended {g.get('fiscal') or 'n/a'}.")
-    else:
-        out.append(f"**Fundamentals:** not on file for {sym} yet (they arrive in the next support rotation); the note rests on price and news.")
-    nn = g.get("news_n") or {}
-    line = (f"**Sentiment & news:** score {_num(g.get('sent'), 1)} (scale -10 to +10); saved headlines: "
-            f"{nn.get('positive', 0)} positive, {nn.get('negative', 0)} negative, {nn.get('neutral', 0)} neutral.")
-    pick = (g.get("news_neg") if (g.get("sent") or 0) < 0 else g.get("news_pos")) or g.get("news_pos") or g.get("news_neg")
-    if pick:
-        h = pick[0]
-        line += f" Latest {'negative' if pick is g.get('news_neg') else 'positive'}: “{h['title']}” ({h['source']}, {h['date']})."
-    elif not sum(nn.values()):
-        line = f"**Sentiment & news:** no saved headlines for {sym}; score {_num(g.get('sent'), 1)}."
-    out.append(line)
-    cat, risk = [], []
-    if g.get("next_ed"):
-        d = g.get("ed_days")
-        cat.append(f"earnings on {g['next_ed']}" + (f" (in {d} days)" if d is not None else ""))
-    if (g.get("up") or 0) >= 10:
-        cat.append(f"re-rating toward fair value ({_pct(g['up'], 0)} to the composite)")
-    if rk is not None and rk <= 10 and (g.get("score") or 0) > 0:
-        cat.append("a top-10 relative-strength rank keeps it in line for the Friday book")
-    if (g.get("sent") or 0) >= 2 and g.get("news_pos"):
-        cat.append("positive news flow")
-    if g.get("up") is not None and g["up"] <= -10:
-        risk.append(f"the price is above fair value ({_pct(g['up'], 0)} to the composite)")
-    if g.get("fv") and (g.get("fv_conf") or 1) < 0.5:
-        risk.append(f"low confidence in the fair-value estimate ({_num(g.get('fv_conf'))})")
+    up, c = g.get("up"), g.get("close")
+    stretch = g.get("stretch")
+    # bottom line
+    bits = []
+    if rk is not None:
+        bits.append("strong momentum" if rk <= 10 and (g.get("score") or 0) > 0 else "weak momentum" if tot and rk > tot * 0.5 else "middling momentum")
+    if up is not None:
+        bits.append("a discount to fair value" if up >= 10 else "a price above fair value" if up <= -10 else "a price near fair value")
+    if g.get("profit") == "Profitable":
+        bits.append("solid profitability")
+    elif g.get("profit") == "Unprofitable":
+        bits.append("no profits yet")
+    picture = ", ".join(bits[:-1]) + (" and " if len(bits) > 1 else "") + bits[-1] if bits else "thin data"
+    lead = {"BUY": "We would be buyers", "SELL": "We would stay away or sell", "HOLD": "We would hold off for now"}[v]
+    joiner = "despite" if (v == "BUY" and bits and ("weak momentum" in bits or "a price above fair value" in bits)) or \
+                         (v != "BUY" and bits and bits[0] == "strong momentum") else "given"
+    head = f"**{sym}{' · ' + name if name else ''}**\n\n**Verdict: {v}** — {lead} on {sym}: {picture} ({conv} conviction)." \
+        .replace(f"on {sym}: ", f"on {sym} {joiner} " if bits else f"on {sym}: ")
+    # reasons, in plain English, one key number at most
+    why = []
+    if rk is not None:
+        of = f" of {tot}" if tot else ""
+        if rk <= 10 and (g.get("score") or 0) > 0:
+            why.append(f"Ranked #{rk:.0f}{of} on momentum" + (", though it is stretched after the recent run" if (stretch or 0) > 15
+                                                          else ", and not yet overextended"))
+        elif tot and rk > tot * 0.5:
+            why.append(f"Momentum is weak, ranked #{rk:.0f}{of}")
+        elif (g.get("score") or 0) <= 0:
+            why.append(f"Relative strength is negative despite a middle-of-the-pack rank (#{rk:.0f}{of})")
+        else:
+            why.append(f"Momentum is positive but not leading, ranked #{rk:.0f}{of}")
+    if up is not None:
+        if up >= 10:
+            why.append(f"About {_n0(up)} upside to fair value, leaving room to re-rate")
+        elif up <= -10:
+            why.append(f"Priced about {_n0(up)} above fair value, so limited upside")
+        else:
+            why.append("Trades close to fair value, so valuation is no strong driver either way")
+    rg = g.get("rev_growth")
     if g.get("profit") == "Unprofitable":
-        risk.append("the company is unprofitable on a trailing basis")
-    if (g.get("de") or 0) > 1.5:
-        risk.append(f"leverage (debt-to-equity {_num(g['de'])})")
-    if (g.get("stretch") or 0) > 15:
-        risk.append(f"stretched {_pct(g['stretch'])} above its 10-day average")
-    if g.get("ma200") and g.get("close") and g["close"] < g["ma200"]:
-        risk.append("the price is below its 200-day average")
+        why.append("The company is losing money on a trailing basis")
+    elif rg is not None and rg >= 20 and g.get("profit") == "Profitable":
+        why.append(f"{'Exceptionally p' if rg >= 50 else 'P'}rofitable, with revenue growing about {_n0(rg)} a year")
+    elif g.get("profit") == "Profitable" and (g.get("net_margin") or 0) >= 20:
+        why.append(f"Highly profitable, with a net margin around {_n0(g['net_margin'])}")
+    elif g.get("profit") == "Profitable":
+        why.append("Profitable, with no major fundamental red flags" if (g.get("fw") or 0) > -3 else "Profitable, but the fundamentals score is weak")
+    elif g.get("fw") is None:
+        why.append(f"Fundamentals are not on file for {sym} yet, so the call rests on price and news")
+    a50, a200 = g.get("ma50"), g.get("ma200")
+    if c and a200:
+        if c > a200 and (not a50 or c > a50):
+            why.append("The trend is constructive: the price is above its 50- and 200-day averages" if a50 else "The trend is constructive: the price is above its 200-day average")
+        elif c < a200 and (not a50 or c < a50):
+            why.append("The trend is weak: the price is below its 50- and 200-day averages" if a50 else "The trend is weak: the price is below its 200-day average")
+        else:
+            why.append("The trend is mixed, with the price between its 50- and 200-day averages")
+    sent = g.get("sent")
+    if sent is not None and sent >= 2:
+        why.append("News flow has been clearly positive")
+    elif sent is not None and sent <= -2:
+        why.append("News flow has been clearly negative")
+    if g.get("qqq_above_200") is False:
+        why.append("The market backdrop is soft, with QQQ below its 200-day average")
+    if len(why) < 3:
+        why.append("Too little data is on file for a stronger view")
+    why = why[:5]
+    # risks
+    risk = []
+    if up is not None and up <= -10:
+        risk.append(f"Valuation: the price is about {_n0(up)} above fair value")
+    if g.get("fv") and (g.get("fv_conf") or 1) < 0.5:
+        risk.append("The fair-value estimate is low confidence")
+    if (stretch or 0) > 15:
+        risk.append(f"Stretched about {_n0(stretch)} above its 10-day average, so a pullback is possible")
+    if c and a200 and c < a200:
+        risk.append("The price is below its 200-day average")
     if rk is not None and tot and rk > tot * 0.5:
-        risk.append(f"weak relative strength (rank {rk:.0f} of {tot})")
-    if (g.get("sent") or 0) <= -2:
-        risk.append(f"negative news tone (score {_num(g['sent'], 1)})")
-    if g.get("ed_days") is not None and 0 <= g["ed_days"] <= 5:
-        risk.append(f"earnings in {g['ed_days']} days (the strategy does not newly buy inside 5 days)")
-    if not g.get("fv") and g.get("fw") is None:
-        risk.append("thin data: fundamentals are missing")
-    out.append("**Catalysts:** " + ("; ".join(cat) if cat else "none visible in the dashboard data") + ".")
-    out.append("**Risks:** " + ("; ".join(risk) if risk else "no flags in the dashboard data") + ".")
-    held = {None: "unknown", True: "held now", False: "not held"}[g.get("held")]
-    out.append(f"**Live book:** {held}; live rank {_num(rk, 0)} vs the top-10 cut; do_not_buy: {'yes (the bot will not buy it)' if g.get('do_not_buy') else 'no'}"
-               f"{'; manual price block at ' + _usd(g['manual_block']) if g.get('manual_block') else ''}.")
+        risk.append("Momentum could keep lagging")
+    if sent is not None and sent <= -2:
+        risk.append("Negative news tone could weigh on the stock")
+    if (g.get("de") or 0) > 1.5:
+        risk.append(f"High leverage, with debt about {g['de']:.1f} times equity")
+    if g.get("profit") == "Unprofitable":
+        risk.append("Continued losses")
+    if g.get("ed_days") is not None and 0 <= g["ed_days"] <= 10:
+        risk.append(f"Earnings in {g['ed_days']} days could move the stock sharply")
+    if g.get("do_not_buy"):
+        risk.append("The stock is on the bot's do-not-buy list")
+    if g.get("do_not_buy"):
+        risk.insert(0, "The stock is on the bot's do-not-buy list")
+    if not risk:
+        risk.append("No major red flags in the dashboard data; a broad market sell-off is the main risk")
+    risk = risk[:2]
+    # what would change my mind
+    if v == "BUY":
+        change = "A break in momentum out of the leaders, or the price running well past fair value."
+    elif v == "SELL":
+        change = "Momentum turning back up with the price reclaiming its longer-term averages."
+    elif rk is not None and tot and rk > tot * 0.5 and up is not None and up >= 10:
+        change = "Momentum turning up while the discount to fair value holds."
+    else:
+        change = "Momentum moving into the leaders with the price at or below fair value, or a clear breakdown in the trend."
+    out = [head, "**Why**\n" + "\n".join(f"- {w}" for w in why), "**Key risks**\n" + "\n".join(f"- {x}" for x in risk),
+           f"**What would change my mind:** {change}"]
+    held = {True: "held in the live book", False: "not held in the live book"}.get(g.get("held"))
+    if held:
+        out.append(f"*Live book: {held}.*")
     return "\n\n".join(out)
 
 
@@ -378,17 +477,79 @@ def _numbers(text):
 
 
 def unsupported_numbers(text, block, extra=(0, 1, 2, 3, 4, 5, 10, 15, 30, 50, 100, 200)):
-    """Figures in text that are not in the data block (compared as absolute values, 0.6% or 0.05 tolerance)."""
+    """Figures in text that are not in the data block (compared as absolute values, 0.6% or 0.05 tolerance; a whole number
+    within 1.0 of a data figure counts as that figure rounded)."""
     ok = [abs(x) for x in _numbers(block)] + [float(x) for x in extra]
     bad = []
     for x in _numbers(text):
         x = abs(x)
-        if not any(abs(x - y) <= max(0.051, 0.006 * y) for y in ok):
-            bad.append(x)
+        if any(abs(x - y) <= max(0.051, 0.006 * y) for y in ok):
+            continue
+        if x == int(x) and any(abs(x - y) <= 1.0 for y in ok):
+            continue                                   # a data figure rounded to a whole number (79.4% -> 80%, or ">60%" for 60.7%)
+        bad.append(x)
     return bad
 
 
+# ----------------------------------------------------------------------------- checking the model's note
+INTERNAL_NAMES = ("Strategy_Rank", "RS_Score", "Strategy_Score", "Fundamental_Weight", "SentimentScore", "FairValue_Composite",
+                  "FairValue_Low", "FairValue_High", "Regime_On", "Valuation_Confidence")
+_VERDICT = re.compile(r"Verdict:\s*\**\s*(BUY|HOLD|SELL)\b", re.I)
+
+
+def verdict_of(text):
+    """BUY / HOLD / SELL from the note's verdict line, or None."""
+    m = _VERDICT.search(text or "")
+    return m.group(1).upper() if m else None
+
+
+def bullet_numbers(line):
+    """How many key numbers a bullet quotes. A rank ("#10 of 128", "125 of 128") counts once; moving-average names
+    ("50-day", "200-day", "10-day") and "F-35" are labels, not figures."""
+    t = re.sub(r"#?\d+\s+of\s+\d+", " rank ", line)
+    t = re.sub(r"\b\d+[-\u2010-\u2015 ]day\b", " ", t, flags=re.I)
+    t = re.sub(r"\bF-\d+\b", " ", t)
+    return len(_NUM.findall(t))
+
+
+def crowded_bullets(text, limit=2):
+    """Bullets that quote more than limit key numbers (a list of numbers instead of a reason)."""
+    return [l.strip() for l in (text or "").splitlines() if l.strip().startswith(("-", "*", "\u2022")) and bullet_numbers(l) > limit]
+
+
+def note_problems(text, block):
+    """Why a model note is rejected ('' = accepted): an invented figure, no verdict line, internal field names, or bullets
+    that list numbers instead of giving reasons."""
+    bad = unsupported_numbers(text, block)
+    if bad:
+        return f"the model quoted figures that are not in the data ({', '.join(f'{x:g}' for x in bad[:4])})"
+    if not verdict_of(text):
+        return "the model did not give a BUY / HOLD / SELL verdict"
+    names = [n for n in INTERNAL_NAMES if n.lower() in (text or "").lower()]
+    if names:
+        return f"the model listed internal field names ({', '.join(names[:3])})"
+    if crowded_bullets(text):
+        return "the model listed several numbers in one bullet instead of giving a plain-English reason"
+    return ""
+
+
+def bot_signal_line(res):
+    """'Bot signal: X' when the note's verdict differs from the bot's existing signal, else ''."""
+    bot = str((res.get("facts") or {}).get("bot_signal") or "").strip()
+    v = verdict_of(res.get("text"))
+    if not bot or not v or bot.lower() == "not ranked":
+        return ""
+    same = {"buy": "BUY", "hold": "HOLD", "sold": "SELL", "sell": "SELL", "score below 0": "SELL"}.get(bot.lower())
+    return "" if same == v else f"*Bot signal: {bot.upper()}*"
+
+
 # ----------------------------------------------------------------------------- cache (per symbol per day)
+CACHE_VERSION = "v2"   # v2 = verdict-style notes (Dec 13, 2026); older number-dump notes (key "SYM|day") are never read again
+
+
+def _cache_key(sym, day):
+    return f"{CACHE_VERSION}|{sym}|{day}"
+
 def _cache_load():
     try:
         with open(CACHE, encoding="utf-8") as f:
@@ -399,7 +560,7 @@ def _cache_load():
 
 
 def cache_get(sym, day):
-    e = _cache_load().get(f"{sym}|{day}")
+    e = _cache_load().get(_cache_key(sym, day))
     return e if isinstance(e, dict) and e.get("text") else None
 
 
@@ -408,7 +569,7 @@ def cache_put(sym, day, entry):
         d = _cache_load()
         oldest = str(date.fromisoformat(str(day)) - timedelta(days=KEEP_DAYS))
         keep = {k: v for k, v in d.items() if k.split("|")[-1] >= oldest}
-        keep[f"{sym}|{day}"] = entry
+        keep[_cache_key(sym, day)] = entry
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)
         tmp = CACHE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -452,7 +613,6 @@ def build_note(ticker, ticker_df=None, signal="", why="", force=False, call=None
         if hit:
             return {**res, "text": hit["text"], "source": "cache", "provider": hit.get("provider", ""), "model": hit.get("model", ""),
                     "why": f"saved {hit.get('made_at', '')}"}
-    r, conv = rating(g)[:2]
     why_not = ""
     if len([x for x in pillars(g).values() if x is not None]) <= 1:
         why_not = "there is too little data on this stock yet (fewer than two of momentum, valuation, fundamentals and news) for a model-written note"
@@ -460,22 +620,23 @@ def build_note(ticker, ticker_df=None, signal="", why="", force=False, call=None
         why_not = "the language model failed a moment ago; it will be retried soon"
     else:
         msgs = [{"role": "system", "content": PERSONA},
-                {"role": "user", "content": "DATA\n" + block + "\n\n" + NOTE_FORMAT.format(sym=sym, name=g.get("name") or "", rating=r.upper(), conviction=conv.lower())}]
+                {"role": "user", "content": "DATA\n" + block + "\n\n" + NOTE_FORMAT.format(sym=sym, name=f" ({g['name']})" if g.get("name") else "")}]
         for attempt in range(2):
             ans = _llm(msgs, call)
             if not ans or not ans.get("text"):
                 why_not = "no language-model key answered (GROQ_API_KEY / GEMINI_API_KEY in .env)"
                 _failed_at[0] = time.time()
                 break
-            bad = unsupported_numbers(ans["text"], block)
-            if not bad and r.upper() in ans["text"].upper():
+            problem = note_problems(ans["text"], block)
+            if not problem:
                 out = {"text": ans["text"].strip(), "provider": ans.get("provider", ""), "model": ans.get("model", "")}
                 cache_put(sym, day, {**out, "made_at": datetime.now().strftime("%Y-%m-%d %H:%M")})
                 return {**res, **out, "source": "llm"}
-            why_not = (f"the model quoted figures that are not in the data ({', '.join(f'{x:g}' for x in bad[:4])})" if bad
-                       else "the model changed the rating")
+            why_not = problem
             msgs = msgs + [{"role": "assistant", "content": ans["text"]},
-                           {"role": "user", "content": "Rewrite the note. Use only figures from DATA, copied exactly, and the given RATING."}]
+                           {"role": "user", "content": "Rewrite the note in the required layout, opening with **Verdict: BUY**, "
+                                                       "**Verdict: HOLD** or **Verdict: SELL**. Use only figures from DATA, at most one key "
+                                                       "number per bullet, and no internal field names."}]
     try:
         text = template_note(g)
     except Exception as e:
@@ -485,7 +646,8 @@ def build_note(ticker, ticker_df=None, signal="", why="", force=False, call=None
 
 def follow_up(res, history, question, call=None):
     """Answer one follow-up in the same persona from the same data block: (text, provider) or (None, reason)."""
-    system = PERSONA + "\n- This is a follow-up question: answer in at most 120 words, same voice, same rules."
+    system = PERSONA + ("\n- This is a follow-up question: answer in at most 120 words, same voice, same rules: plain English, "
+                        "a judgment with reasons, few numbers, no internal field names.")
     msgs = [{"role": "system", "content": system},
             {"role": "user", "content": "DATA\n" + res["block"] + "\n\nYour note so far:\n" + res["text"]}]
     for q, a in history[-4:]:
@@ -513,6 +675,9 @@ def _render(ticker, ticker_df, signal, why):
     with st.spinner(f"Writing the analyst note for {sym}…"):
         res = build_note(ticker, ticker_df, signal, why, force=force)
     st.markdown(escape_dollars(res["text"]))
+    bot_line = bot_signal_line(res)
+    if bot_line:
+        st.markdown(escape_dollars(bot_line))
     if res["source"] == "template":
         st.caption("Template note written from dashboard data" + (f" — {res['why']}." if res["why"] else "."))
     else:

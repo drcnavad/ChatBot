@@ -61,26 +61,40 @@ b = ai.data_block(nvda())
 check("data block has the figures the note needs", all(s in b for s in ("$127.69", "$229.12", "$85.44", "$308.39", "+79.4%", "Strategy_Rank 125 of 128", "2027-02-23", "do_not_buy no")), b)
 check("data block lists data gaps", "DATA GAPS" in ai.data_block(vrtx()))
 note = ai.template_note(nvda())
-check("template: headline rating, thesis and every section",
-      note.startswith("**NVDA") and "HOLD" in note.splitlines()[0] and "*Thesis:*" in note
-      and all(s in note for s in ("**Valuation:**", "**Momentum:**", "**Fundamentals:**", "**Sentiment & news:**", "**Catalysts:**", "**Risks:**", "**Live book:**")))
-check("template: implied upside vs composite, low and high", all(s in note for s in ("+79.4%", "-33.1%", "+141.5%")), note)
+INTERNAL = ("Strategy_Rank", "RS_Score", "Strategy_Score", "Fundamental_Weight", "SentimentScore", "FairValue_Composite", "Regime_On")
+check("template: opens with the stock, then a **Verdict: BUY / HOLD / SELL** line with a one-sentence bottom line",
+      note.startswith("**NVDA") and note.splitlines()[2].startswith("**Verdict: HOLD** — ") and ai.verdict_of(note) == "HOLD", note)
+_why = [l for l in note.split("**Why**")[1].split("**Key risks**")[0].splitlines() if l.startswith("- ")]
+check("template: 3 to 5 plain-English reason bullets, key risks, what would change my mind",
+      "**Why**" in note and 3 <= len(_why) <= 5 and "**Key risks**" in note and "**What would change my mind:**" in note, note)
+check("template: no internal field names", not any(n.lower() in note.lower() for n in INTERNAL), note)
+check("template: at most one key number per reason bullet (a rank 'of N' counts as one)",
+      all(len(re.findall(r"\d+(?:\.\d+)?", re.sub(r"\d+-day|\d+- and |#\d+ of \d+", "x", l))) <= 1 for l in _why), _why)
+check("template: interprets valuation in plain English (upside to fair value)", "79% upside to fair value" in note, note)
+_strong = {**nvda(), "rank": 4.0, "score": 40.0, "sent": 3.0, "fw": 7.0, "up": 35.0, "close": 200.0, "bot_signal": "Buy"}
+_weak = {**nvda(), "up": -40.0, "sent": -5.0, "fw": -6.0, "profit": "Unprofitable", "bot_signal": "Sold"}
+check("rules-based verdict: strong on everything -> BUY, weak on everything -> SELL",
+      ai.analyst_verdict(_strong)[0] == "BUY" and ai.analyst_verdict(_weak)[0] == "SELL", (ai.analyst_points(_strong), ai.analyst_points(_weak)))
+check("rules-based verdict uses market context and the bot signal",
+      ai.analyst_points({**nvda(), "qqq_above_200": False})[1]["market"] == -1 and ai.analyst_points({**nvda(), "bot_signal": "Buy"})[1]["bot"] == 1
+      and ai.analyst_points({**nvda(), "bot_signal": "Score below 0"})[1]["bot"] == -1)
 check("template: only figures from the data block", not ai.unsupported_numbers(note, b), ai.unsupported_numbers(note, b))
 note2 = ai.template_note(vrtx())
 check("template for a stock without fundamentals says so and invents nothing",
-      "not on file for VRTX yet" in note2 and "no fair value is on file" in note2 and not ai.unsupported_numbers(note2, ai.data_block(vrtx())), note2)
+      "Fundamentals are not on file for VRTX yet" in note2 and ai.verdict_of(note2) == "HOLD" and not ai.unsupported_numbers(note2, ai.data_block(vrtx())), note2)
 bare = ai.template_note({"sym": "ZZZ", "gaps": ["no price data for ZZZ"], "today": "2026-12-12"})
-check("template for a stock with no data at all still renders", "ZZZ" in bare and "HOLD" in bare)
+check("template for a stock with no data at all still renders a verdict", "ZZZ" in bare and ai.verdict_of(bare) == "HOLD", bare)
 g = nvda(); g.update(do_not_buy=True, held=True)
-check("template: do_not_buy and held shown in the live-book line", "do_not_buy: yes" in ai.template_note(g) and "held now" in ai.template_note(g))
+check("template: do_not_buy and held are mentioned", "do-not-buy list" in ai.template_note(g) and "held in the live book" in ai.template_note(g), ai.template_note(g))
 
 # ---- the number guard
 check("guard accepts figures from the data, with a unicode minus and rounding", not ai.unsupported_numbers("Price $127.69, upside +79.4%, rank 125, RS −74.1", b))
 check("guard rejects an invented figure", ai.unsupported_numbers("We see a $410 price target", b) == [410.0])
 
 # ---- build_note with injected models
-GOOD = ("**NVDA · NVIDIA Corporation — HOLD** (conviction: low)\n*Thesis:* Value is there but the trend is not.\n"
-        "**Valuation:** $127.69 vs FairValue_Composite $229.12, +79.4% implied upside.")
+GOOD = ("**NVDA · NVIDIA Corporation**\n\n**Verdict: BUY** — We would be buyers: the discount to fair value outweighs weak momentum.\n\n"
+        "**Why**\n- About 79% upside to fair value\n- Exceptionally profitable, with revenue growing about 106% a year\n- Momentum is weak, ranked #125 of 128\n\n"
+        "**Key risks**\n- The trend is weak")
 calls = []
 def good(msgs):
     calls.append(msgs)
@@ -88,21 +102,40 @@ def good(msgs):
 res = ai.build_note("NVDA", g=nvda(), call=good)
 check("model answer with only data figures is used", res["source"] == "llm" and res["provider"] == "fake" and res["text"] == GOOD)
 check("persona system prompt and the DATA block reach the model",
-      calls and calls[0][0]["role"] == "system" and "sell-side" in calls[0][0]["content"] and "FairValue_Composite $229.12" in calls[0][1]["content"] and "RATING: Hold" in calls[0][1]["content"])
+      calls and calls[0][0]["role"] == "system" and "sell-side" in calls[0][0]["content"] and "FairValue_Composite $229.12" in calls[0][1]["content"] and "HOUSE SCORE" in calls[0][1]["content"] and "**Verdict: BUY**" in calls[0][1]["content"])
 res2 = ai.build_note("NVDA", g=nvda(), call=lambda m: (_ for _ in ()).throw(AssertionError("must come from the cache")))
 check("second open the same day comes from the cache (no model call)", res2["source"] == "cache" and res2["text"] == GOOD)
 n = len(calls)
 res3 = ai.build_note("NVDA", g=nvda(), call=good, force=True)
 check("Refresh bypasses the cache", res3["source"] == "llm" and len(calls) == n + 1)
-check("the cache is keyed per symbol per day and pruned", "NVDA|2026-12-11" in json.load(open(ai.CACHE)))
+check("the cache is keyed per symbol per day (versioned) and pruned", "v2|NVDA|2026-12-11" in json.load(open(ai.CACHE)))
+_c = json.load(open(ai.CACHE)); _c["NVDA|2026-12-11"] = {"text": "**Momentum:** Strategy_Rank 125 of 128 (old number dump)", "provider": "old"}
+json.dump(_c, open(ai.CACHE, "w"))
+res_old = ai.build_note("NVDA", g=nvda(), force=True, call=lambda m: {"text": GOOD, "provider": "fake", "model": "fake-1"})
+check("an old cached number-dump note (unversioned key) is not shown; the note is regenerated",
+      res_old["source"] == "llm" and "Strategy_Rank" not in res_old["text"], res_old["source"])
 ai.CACHE = os.path.join(TMP, "other.json")
 res = ai.build_note("NVDA", g=nvda(), call=lambda m: {"text": "We rate NVDA Hold with a $410 price target.", "provider": "fake", "model": "x"})
 check("model that invents a figure is rejected -> template note with the reason",
       res["source"] == "template" and "410" in res["why"] and "$410" not in res["text"], res["why"])
-res = ai.build_note("NVDA", g=nvda(), call=lambda m: {"text": "We rate NVDA Buy. $127.69 vs $229.12.", "provider": "fake", "model": "x"})
-check("model that changes the rating is rejected", res["source"] == "template" and "rating" in res["why"], res["why"])
+ai.CACHE = os.path.join(TMP, "disagree.json")
+res = ai.build_note("NVDA", g={**nvda(), "bot_signal": "Score below 0"}, call=lambda m: {"text": GOOD, "provider": "fake", "model": "x"})
+check("model may disagree with the house score / bot signal (BUY while the bot says Score below 0)", res["source"] == "llm" and ai.verdict_of(res["text"]) == "BUY")
+check("disagreement shows a 'Bot signal' line", ai.bot_signal_line(res) == "*Bot signal: SCORE BELOW 0*", ai.bot_signal_line(res))
+check("no 'Bot signal' line when the verdict agrees with the bot, or the stock is not ranked",
+      ai.bot_signal_line({**res, "facts": {**res["facts"], "bot_signal": "Buy"}}) == ""
+      and ai.bot_signal_line({**res, "facts": {**res["facts"], "bot_signal": "Not ranked"}}) == "")
+check("bot Hold vs verdict BUY differs; bot Hold vs HOLD agrees",
+      ai.bot_signal_line({"text": "**Verdict: BUY** — x", "facts": {"bot_signal": "Hold"}}) == "*Bot signal: HOLD*"
+      and ai.bot_signal_line({"text": "**Verdict: HOLD** — x", "facts": {"bot_signal": "Hold"}}) == "")
+res = ai.build_note("NVDA", g=nvda(), force=True, call=lambda m: {"text": "**NVDA** — we like it. About 79% upside.", "provider": "fake", "model": "x"})
+check("model note without a verdict line is rejected -> template", res["source"] == "template" and "verdict" in res["why"] and ai.verdict_of(res["text"]), res["why"])
+res = ai.build_note("NVDA", g=nvda(), force=True, call=lambda m: {"text": "**Verdict: HOLD** — mixed.\n- Strategy_Rank 125 of 128", "provider": "fake", "model": "x"})
+check("model note listing internal field names is rejected -> template without them",
+      res["source"] == "template" and "internal" in res["why"] and "Strategy_Rank" not in res["text"], res["why"])
+ai.CACHE = os.path.join(TMP, "other.json")
 res = ai.build_note("NVDA", g=nvda(), call=lambda m: None)
-check("no key / no answer -> template note, says why", res["source"] == "template" and "no language-model key" in res["why"] and "HOLD" in res["text"])
+check("no key / no answer -> template note with a verdict, says why", res["source"] == "template" and "no language-model key" in res["why"] and ai.verdict_of(res["text"]) == "HOLD")
 def boom(m):
     raise RuntimeError("down")
 res = ai.build_note("NVDA", g=nvda(), call=boom)
@@ -157,7 +190,7 @@ check("pop-up renders headless without an exception", not at.exception, [str(e.v
 md = " ".join(m.value for m in at.markdown)
 cap = " ".join(c.value for c in at.caption)
 check("pop-up shows the note, the template caption and the disclaimer",
-      "NVDA" in md and "Thesis" in md and "Template note" in cap and ai.DISCLAIMER in cap, cap)
+      "NVDA" in md and "Verdict:" in md and "Template note" in cap and ai.DISCLAIMER in cap, cap)
 check("pop-up has a Refresh button and a follow-up form", any(b.label == "Refresh" for b in at.button) and any("follow-up" in (t.label or "") for t in at.text_input))
 
 # ---- dollar signs: Streamlit markdown reads $...$ as math, so the pop-up escapes them when rendering only
@@ -173,6 +206,8 @@ check("number guard still sees raw dollar text", ai.unsupported_numbers("Close $
 ai.CACHE = os.path.join(TMP, "ui.json")          # the cache path the headless pop-up script uses
 DOLLAR_NOTE = ("**NVDA · NVIDIA Corporation — HOLD** (conviction: medium)\n\n*Thesis:* Close $609.70 vs FairValue_Composite $577.45.\n\n"
                "**Sentiment & news:** a new $4 B F-35 contract and a $3.9 B change.")
+DOLLAR_NOTE = ("**NVDA · NVIDIA Corporation**\n\n**Verdict: HOLD** — Close $609.70 vs fair value $577.45.\n\n"
+               "**Why**\n- A new $4 B F-35 contract and a $3.9 B change.")
 ai.cache_put("NVDA", "2026-12-11", {"text": DOLLAR_NOTE, "provider": "fake", "model": "fake", "made_at": "2026-12-12 01:00"})
 script2 = script.replace("ai._llm = lambda m, call=None: None",
                          "ai._llm = lambda m, call=None: {'text': 'We see $127.69 now and $229.12 later.', 'provider': 'fake', 'model': 'fake'}")
@@ -181,7 +216,7 @@ at2 = AppTest.from_string(script2, default_timeout=60).run()
 md2 = " ".join(x.value for x in at2.markdown)
 check("cached note renders with escaped dollar signs", not at2.exception and (BS + "$609.70") in md2 and (BS + "$3.9 B") in md2, md2[:300])
 check("cached note text in the cache file stays raw (not escaped)",
-      json.load(open(os.path.join(TMP, "ui.json")))["NVDA|2026-12-11"]["text"] == DOLLAR_NOTE)
+      json.load(open(os.path.join(TMP, "ui.json")))["v2|NVDA|2026-12-11"]["text"] == DOLLAR_NOTE)
 at2.text_input(key="ai_q_NVDA").set_value("Is $127.69 fair?")
 [b for b in at2.button if b.label == "Ask"][0].click()
 at2.run()
@@ -189,6 +224,15 @@ md3 = "\n".join(x.value for x in at2.markdown)
 check("follow-up question and answer render with escaped dollar signs",
       not at2.exception and ("**You:** Is " + BS + "$127.69 fair?") in md3 and ("We see " + BS + "$127.69 now and " + BS + "$229.12 later.") in md3
       and not re.search(r"(?<!" + BS + BS + r")\$", md3), md3[:600])
+
+# ---- verdict style: rounded figures are fine, lists of numbers are not
+check("guard accepts a data figure rounded to a whole number (79.4% -> 80%, 60.7% -> 60%)",
+      ai.unsupported_numbers("about 80% upside, margins exceed 60%", "up +79.4% margin 60.7%") == [])
+check("guard still rejects an invented figure", ai.unsupported_numbers("a $410 target, margins exceed 60%", "margin 63.7%") == [410.0, 60.0])
+check("a rank counts as one number; moving-average names are not figures",
+      ai.bullet_numbers("- Ranked #10 of 128 on momentum") == 0 and ai.bullet_numbers("- below its 50\u2011day and 200-day averages") == 0)
+check("crowded bullet detected", ai.crowded_bullets("- Margins (gross ~75%, operating ~65%) and ROE exceeds 100%.") != []
+      and ai.crowded_bullets("- Exceptionally profitable, with revenue growing about 53% a year") == [])
 
 print("\nAI NOTE OK" if not FAIL else f"\nAI NOTE FAILURES ({len(FAIL)}): {FAIL}")
 sys.exit(1 if FAIL else 0)
