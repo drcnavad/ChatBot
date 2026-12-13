@@ -15,11 +15,17 @@ ACTIONS_LOG = DATA_DIR / "actions_log.jsonl"   # what the agent did to improve i
 REGISTRY = DATA_DIR / "registry.json"          # model registry with holdout metrics
 OOS_PRED = DATA_DIR / "oos_predictions.parquet"  # walk-forward out-of-sample predictions (backtest)
 STOCK_STATS = DATA_DIR / "stock_stats.csv"     # per stock x horizon out-of-sample track record + best entry/exit style
+STOCK_STATS_PIT = DATA_DIR / "stock_stats_pit.csv"   # the same, point in time: one block per test year (Year column), earlier years only
+PROD_BACKTEST = DATA_DIR / "production_backtest.json"  # last production-setup backtest (report.py reads / writes it)
 TRACK_RECORD = DATA_DIR / "track_record.json"  # live journal scoring summary
 REPORT = DATA_DIR / "report.md"
 
-HORIZONS = (1, 2, 5, 10)                      # trading days: daily, 2 days, weekly, biweekly
-HORIZON_NAMES = {1: "1 day", 2: "2 days", 5: "weekly (5d)", 10: "biweekly (10d)"}
+# Hold periods in trading days. Dec 13, 2026 (Chirag): 1- and 2-day holds are noise (they lose after costs) and replaced by
+# 15 / 20 days; a walk-forward test of 5/10/15/20 beat the old set at every horizon. Changing this tuple retires the old
+# champion model (model.retire_incompatible) and needs a fresh  python -m rank_agent train.
+HORIZONS = (5, 10, 15, 20)
+HORIZON_NAMES = {5: "weekly (5d)", 10: "biweekly (10d)", 15: "3 weeks (15d)", 20: "monthly (20d)"}
+MAX_HORIZON = max(HORIZONS)                   # longest hold: sell dates need this many future sessions
 COST_SIDE = 0.001                             # = backtest_engine.COST (0.1% per side)
 ROUND_TRIP = 2 * COST_SIDE
 MIN_BARS = 200                                # same eligibility as the live bot
@@ -38,13 +44,14 @@ N_THREADS = int(os.environ.get("RANK_AGENT_THREADS", "4"))   # don't hog the Mac
 # Target / stop distance = ATR multiple x sqrt(horizon), CAPPED per horizon so a very volatile stock never gets a
 # 40%-away level, and floored at BAND_FLOOR x cap so a very calm stock does not get a hair-trigger level.
 # Caps come from the whole universe's 2019-2026 labels (outcomes.labels mfe_h / mae_h, entry = next open):
-#   target cap ~ 90th percentile of the max gain reached inside the hold (1 trade in 10 gets there):  3.2/4.9/8.5/12.7%
-#   stop cap   ~ 15th percentile of the worst dip inside the hold, rounded out to 3 / 4.5 / 7 / 10% (about 1 trade
-#                in 7 dips past it; the exact 15th percentiles are 2.6 / 3.9 / 6.5 / 9.2%)
+#   target cap ~ 90th percentile of the max gain reached inside the hold (1 trade in 10 gets there); 2019-2026 universe:
+#                9.1 / 13.6 / 17.1 / 20.2% for 5 / 10 / 15 / 20 days -> caps 8.5 / 12.5 / 16 / 19%
+#   stop cap   ~ 15th percentile of the worst dip inside the hold, rounded out to 7 / 10 / 12 / 14% (about 1 trade in 7
+#                dips past it; the exact 15th percentiles are 6.8 / 9.7 / 11.7 / 13.4%)
 ATR_WINDOW = 20
 TARGET_ATR, STOP_ATR = 1.5, 1.0               # target / stop distance in robust ATRs x sqrt(horizon), before the caps
-TARGET_CAP = {1: 0.03, 2: 0.05, 5: 0.085, 10: 0.125}
-STOP_CAP = {1: 0.03, 2: 0.045, 5: 0.07, 10: 0.10}
+TARGET_CAP = {5: 0.085, 10: 0.125, 15: 0.16, 20: 0.19}
+STOP_CAP = {5: 0.07, 10: 0.10, 15: 0.12, 20: 0.14}
 
 
 def _cap(table, h):

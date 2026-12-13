@@ -132,7 +132,10 @@ def daily(as_of=None, write=True, W=None, fund=None, earn=None, entry=None, bund
         rows.append({"symbol": sym, "best_horizon": h, "horizon_name": C.HORIZON_NAMES[h], "win_prob": round(wp, 4),
                      "expected_return": round(er, 5), "fill_prob": round(fill, 3),
                      "expected_return_open": round(float(r[f"exp_ret_{h}"]), 5),
-                     # rank on the expected return of the plan per signal (fill probability x return from the plan's own entry)
+                     # rank_score = fill probability x expected return from the plan's own entry: THE sort key (Dec 13, 2026).
+                     # risk_adj_score (the same per unit of volatility x sqrt h) is kept for information only: in the
+                     # walk-forward backtest ranking by it gave away most of the edge.
+                     "rank_score": round(pl["plan_ret"], 5),
                      "risk_adj_score": pl["plan_ret"] / (max(float(x["vol_21"]), 0.01) * np.sqrt(h)),   # 1%/day vol floor: pinned (deal) stocks do not top the list
                      "close": round(close, 2), "entry_style": en, "entry_price": round(entry_px, 2),
                      "expected_exit_price": round(exit_px, 2),
@@ -150,13 +153,13 @@ def daily(as_of=None, write=True, W=None, fund=None, earn=None, entry=None, bund
         R["do_not_buy"] = R.index.isin(sm.do_not_buy)
     except Exception:
         R["do_not_buy"] = False
-    R = R.sort_values(["risk_adj_score", "expected_return"], ascending=False)
+    R = R.sort_values(["rank_score", "expected_return"], ascending=False)
     R.insert(0, "rank", np.arange(1, len(R) + 1))
     R["risk_adj_score"] = R["risk_adj_score"].round(3)
     R = R.reset_index()
     R.insert(1, "as_of", str(d.date()))
     R["model_id"] = entry["id"] if entry else ""
-    nxt = be.next_sessions(d, 10 + 1)
+    nxt = be.next_sessions(d, C.MAX_HORIZON + 1)
     R["entry_date"] = str(nxt[0].date())                                   # next trading session (buy day)
     R["sell_date"] = [str(nxt[int(h) - 1].date()) for h in R["best_horizon"]]   # close of session entry + h - 1
     if write:

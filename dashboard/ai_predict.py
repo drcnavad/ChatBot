@@ -45,10 +45,11 @@ def render_ai_predict():
     cur = next((m for m in reg.get("models", []) if m["id"] == reg.get("current")), {})
     if "entry_date" not in R:      # rankings written before Dec 13 afternoon: derive the dates from the NYSE calendar
         from backtest_engine import next_sessions
-        nxt = next_sessions(pd.Timestamp(R["as_of"].iloc[0]), 11)
+        from rank_agent import config as _C0
+        nxt = next_sessions(pd.Timestamp(R["as_of"].iloc[0]), _C0.MAX_HORIZON + 1)
         R["entry_date"] = str(nxt[0].date())
         R["sell_date"] = [str(nxt[int(h) - 1].date()) for h in R["best_horizon"]]
-    for col, default in (("fill_prob", 1.0), ("expected_exit_price", float("nan")), ("target_pct", float("nan")), ("stop_pct", float("nan"))):
+    for col, default in (("rank_score", float("nan")), ("fill_prob", 1.0), ("expected_exit_price", float("nan")), ("target_pct", float("nan")), ("stop_pct", float("nan"))):
         if col not in R:           # ranking written before the Dec 13 entry-price fix
             R[col] = default
     import sector_mapping as _sm      # live do-not-buy list + the agent's bad-data exclusions: never shown as picks
@@ -91,8 +92,8 @@ def render_ai_predict():
     tc = " / ".join(f"+{_C.target_cap(h) * 100:g}%" for h in _C.HORIZONS)
     sc = " / ".join(f"-{_C.stop_cap(h) * 100:g}%" for h in _C.HORIZONS)
     st.caption(f"Target / stop = robust ATR (median daily range) x sqrt(hold days), capped per hold period: target at most {tc} "
-               f"and stop at most {sc} for 1 / 2 / 5 / 10-day holds, and never below {_C.BAND_FLOOR * 100:g}% of the cap. "
-               "Rank = fill chance x expected return from the entry price, per unit of volatility.")
+               f"and stop at most {sc} for " + " / ".join(str(h) for h in _C.HORIZONS) + f"-day holds, and never below {_C.BAND_FLOOR * 100:g}% of the cap. "
+               "Rank = fill chance x expected return from the entry price (the best hold period is the one with the highest return per day).")
     T = R.merge(_past(j), on="symbol", how="left")
     view = pd.DataFrame({
         "Rank": T["rank"], "Symbol": T["symbol"], "Best hold": T["horizon_name"],
@@ -119,12 +120,12 @@ def render_ai_predict():
             st.write("No actions logged yet.")
         for e in reversed(log[-60:]):
             icon = {"promoted": "✅", "rejected": "⛔", "refreshed": "🔄", "retrain": "🧠", "features_changed": "🧩",
-                    "horizon_changes": "⏱️", "scored": "📊", "backtest": "📈", "ranked": "🏁",
+                    "horizon_changes": "⏱️", "horizon_switch": "🔀", "scored": "📊", "backtest": "📈", "ranked": "🏁",
                     "experiment": "🧪", "experiment_kept": "🧪✅", "experiment_rejected": "🧪⛔", "forward_paper": "📒"}.get(e.get("event"), "•")
             st.markdown(f"{icon} **{e.get('time_ct')} · {e.get('event')}** · {e.get('summary', '')}".replace("$", "\\$"))
             extra = {k: v for k, v in e.items() if k not in ("time_ct", "event", "summary")}
             if extra and e.get("event") in ("promoted", "rejected", "refreshed", "features_changed", "horizon_changes", "retrain",
-                                                 "experiment", "experiment_kept", "experiment_rejected"):
+                                                 "experiment", "experiment_kept", "experiment_rejected", "horizon_switch"):
                 with st.popover("details"):
                     st.json(extra)
     if rep:

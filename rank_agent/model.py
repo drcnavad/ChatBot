@@ -65,6 +65,20 @@ def predict(models, feats, X):
     return out
 
 
+def train_cutoff(test_start, h):
+    """Last dataset position a training row may have for a test block that starts at test_start. A row at position p has its
+    h-day label settled at the close of p + h, so p <= test_start - h - 1 keeps every training label closed at least one
+    session before the first test day: the purge / embargo gap is h + 1 sessions, never less than the hold period."""
+    return test_start - h - 1
+
+
+def drift_series(df, h, window=252):
+    """drift() for every position at once: Series (position -> trailing mean of the universe's h-day net return, using only
+    trades already closed at that position). Used by the production backtest."""
+    m = df.groupby("dpos")[f"ret_{h}"].mean().reindex(range(int(df["dpos"].max()) + 1))
+    return m.rolling(window, min_periods=1).mean().shift(h)
+
+
 def drift(df, asof_pos, h, window=252):
     """Trailing mean of the universe's average h-day net return, using only trades already closed at asof_pos."""
     known = df[(df["dpos"] <= asof_pos - h) & (df["dpos"] > asof_pos - h - window)]
@@ -100,7 +114,7 @@ def holdout_eval(df, dates, feats, params=PARAMS):
     for h in C.HORIZONS:
         end = last - h                       # last date with a known outcome
         start = end - C.HOLDOUT_DAYS + 1
-        tr = df[(df["dpos"] <= start - h - 1)]
+        tr = df[(df["dpos"] <= train_cutoff(start, h))]
         te = df[(df["dpos"] >= start) & (df["dpos"] <= end)]
         m = fit(tr, feats, params, horizons=(h,))
         te = te.join(predict(m, feats, te))
@@ -111,7 +125,7 @@ def holdout_eval(df, dates, feats, params=PARAMS):
 
 def walk_forward(df, dates, feats, params=PARAMS):
     """Expanding-window OOS predictions: retrain every WF_STEP sessions from WF_FIRST_TEST; each training set ends h+1
-    sessions before its test block so no training outcome overlaps the test period."""
+    sessions before its test block (train_cutoff) so no training outcome overlaps the test period."""
     first = int(dates.searchsorted(pd.Timestamp(C.WF_FIRST_TEST)))
     starts = list(range(first, len(dates), C.WF_STEP))
     parts = []
@@ -120,7 +134,7 @@ def walk_forward(df, dates, feats, params=PARAMS):
         te = df[(df["dpos"] >= s) & (df["dpos"] < e)]
         pr = pd.DataFrame(index=te.index)
         for h in C.HORIZONS:
-            tr = df[df["dpos"] <= s - h - 1]
+            tr = df[df["dpos"] <= train_cutoff(s, h)]
             m = fit(tr, feats, params, horizons=(h,))
             pr = pr.join(predict(m, feats, te))
         parts.append(pr)
@@ -171,6 +185,29 @@ def stock_stats(df, oos, W, syms):
     return pd.concat(rows, ignore_index=True)
 
 
+def pit_stock_stats(df, oos, W, syms, say=print):
+    """Point-in-time stock stats for the production backtest: for each test year, stock_stats computed ONLY from out-of-sample
+    rows whose label was settled before that year began (so entry-style / hold-period choices never see the future).
+    Saved to config.STOCK_STATS_PIT with a Year column; the first test year has no history and no block."""
+    dates = pd.Index(sorted(df["dpos"].unique()))
+    first_dates = df.reset_index().groupby(df.reset_index()["Date"].dt.year)["dpos"].min()
+    blocks = []
+    for y, s in first_dates.items():
+        if y <= pd.Timestamp(C.WF_FIRST_TEST).year:
+            continue
+        cut = int(s) - C.MAX_HORIZON - 1
+        o = oos[oos.join(df[["dpos"]], how="left")["dpos"] <= cut]
+        if len(o) < 25_000:
+            continue
+        st = stock_stats(df[df["dpos"] <= cut], o, W, syms)
+        st["Year"] = int(y)
+        blocks.append(st)
+        say(f"  point-in-time stock stats for {y}: {len(o):,} OOS rows")
+    out = pd.concat(blocks, ignore_index=True) if blocks else pd.DataFrame()
+    out.to_csv(C.STOCK_STATS_PIT, index=False)
+    return out
+
+
 # ------------------------------------------------------------------ registry
 def registry():
     if C.REGISTRY.exists():
@@ -185,9 +222,47 @@ def save_registry(reg):
     tmp.replace(C.REGISTRY)
 
 
+LEGACY_HORIZONS = [1, 2, 5, 10]       # registry entries written before the Dec 13, 2026 switch carry no "horizons" field
+
+
+def entry_horizons(m):
+    return [int(x) for x in (m.get("horizons") or LEGACY_HORIZONS)]
+
+
 def current_entry(reg=None):
+    """The champion, but only when it was trained for the CURRENT hold periods: a model with other horizons can neither be
+    used to rank nor be compared with a new challenger (its metrics are about different targets)."""
     reg = reg or registry()
-    return next((m for m in reg["models"] if m["id"] == reg.get("current")), None)
+    m = next((m for m in reg["models"] if m["id"] == reg.get("current")), None)
+    return m if m is not None and entry_horizons(m) == list(C.HORIZONS) else None
+
+
+def retire_incompatible(reg):
+    """Retire every registry entry trained for other hold periods: flagged "retired" with the reason (the entry and its metrics
+    stay in the registry as history), its model file deleted, its unscored journal rows dropped, the champion cleared and
+    the switch logged in actions_log as a self-improvement action. Returns True when something was retired."""
+    old = [m for m in reg["models"] if entry_horizons(m) != list(C.HORIZONS) and not m.get("retired")]
+    if not old:
+        return False
+    when = datetime.now(CT).strftime("%Y-%m-%d %H:%M")
+    new_h = "/".join(map(str, C.HORIZONS))
+    for m in old:
+        m["retired"] = (f"{when}: trained for {'/'.join(map(str, entry_horizons(m)))}-day holds, replaced by {new_h} "
+                        "(1- and 2-day holds are noise after costs; longer holds tested better)")
+        (C.MODELS_DIR / f"{m['id']}.joblib").unlink(missing_ok=True)
+    if reg.get("current") in {m["id"] for m in old}:
+        reg["current"] = None
+    from rank_agent import journal
+    j = journal.load()
+    gone = j["model_id"].isin([m["id"] for m in old]) & j["actual_return"].isna()
+    if gone.any():
+        journal.save(j[~gone])
+    log("horizon_switch", f"Hold periods changed from {'/'.join(map(str, entry_horizons(old[-1])))} to {new_h} trading days "
+        "(Chirag, Dec 13, 2026): 1- and 2-day holds lose after costs and are noise; a walk-forward test of 5/10/15/20 showed "
+        "the longer holds ranking at least as well at every horizon. The old champion is retired (not compared with the new "
+        "models) and a fresh champion is trained from scratch.", retired_models=[m["id"] for m in old],
+        dropped_unscored_journal_rows=int(gone.sum()), new_horizons=list(C.HORIZONS))
+    return True
 
 
 def load_current():
@@ -218,6 +293,9 @@ def train(backtest=None, W=None, fund=None, earn=None, quiet=False):
     say = (lambda *a: None) if quiet else print
     W, syms, df, dates = load_dataset(W, fund, earn)
     reg = registry()
+    switched = retire_incompatible(reg)
+    if switched:
+        save_registry(reg)
     champ = current_entry(reg)
     data_end = str(dates[-1].date())
     say(f"dataset: {len(df):,} rows, {len(syms)} symbols, {dates[0].date()} .. {data_end}")
@@ -233,7 +311,9 @@ def train(backtest=None, W=None, fund=None, earn=None, quiet=False):
     best = max(scores, key=lambda k: scores[k]["score"])
     champ_name = next((k for k, v in scores.items() if v["groups"] == champ_groups), None)
     if champ is None:
-        chosen, decision, reason = best, "promoted", f"first model: best holdout score of {len(scores)} feature sets ({best})"
+        chosen, decision, reason = best, "promoted", (f"first model for {'/'.join(map(str, C.HORIZONS))}-day holds"
+                                                      f"{' (the old-horizon champion was retired, not compared)' if switched else ''}: "
+                                                      f"best holdout score of {len(scores)} feature sets ({best})")
     elif best == champ_name:
         chosen, decision, reason = best, "refreshed", "current feature set still best on the holdout; retrained on the newest data"
     elif scores[best]["score"] > scores[champ_name]["score"] + C.PROMOTE_MARGIN:
@@ -248,7 +328,7 @@ def train(backtest=None, W=None, fund=None, earn=None, quiet=False):
     mid = datetime.now(CT).strftime("%Y%m%d-%H%M") + "-" + uuid.uuid4().hex[:4]
     C.MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump({"models": models, "features": feats, "groups": groups}, C.MODELS_DIR / f"{mid}.joblib", compress=3)
-    entry = {"id": mid, "created_ct": datetime.now(CT).strftime("%Y-%m-%d %H:%M"), "data_end": data_end,
+    entry = {"id": mid, "created_ct": datetime.now(CT).strftime("%Y-%m-%d %H:%M"), "data_end": data_end, "horizons": list(C.HORIZONS),
              "config": {"groups": groups, "params": PARAMS, "n_features": len(feats)}, "decision": decision,
              "reason": reason, "holdout_score": scores[chosen]["score"], "holdout": scores[chosen]["holdout"],
              "candidates": {k: v["score"] for k, v in scores.items()}, "rows": int(len(df))}
@@ -284,8 +364,10 @@ def run_backtest(df, dates, feats, W, syms, say=print):
     fit_calibration(df, oos)
     st = stock_stats(df, oos, W, syms)
     st.to_csv(C.STOCK_STATS, index=False)
+    say("point-in-time stock stats (for the production backtest) ...")
+    pit_stock_stats(df, oos, W, syms, say)
     from rank_agent import report
-    report.write_report(df, oos, W)
+    report.write_report(df, oos, W, df_full=df)
     res = {f"h{h}": eval_frame(df.join(oos, how="inner"), h) for h in C.HORIZONS}
     log("backtest", f"Walk-forward backtest refreshed ({len(oos):,} OOS predictions)", metrics=res)
     return oos

@@ -314,11 +314,15 @@ STRATEGIES = [
               "blocks. Sentiment comes from the Friday support job (factor_history / sentiment_history); the strategy "
               "starts on the first Friday with enough scores and never invents fake scores."),
     dict(name="AI Rank Agent", ai_rank_agent=True, earnings=None, group="quant",
-         rule="Paper only (Dec 13, 2026): each week on the last session's close, the self-learning ranking agent's top 10 "
-              "(do-not-buy and bad-data stocks excluded), equal weight; each pick is bought at the next session's open and "
-              "sold at the close of its best hold period (1, 2, 5 or 10 sessions) or earlier at its target / stop when that "
-              "is its exit style. Days before the agent's first saved ranking are rebuilt from its walk-forward "
-              "out-of-sample predictions. Never places orders; the live strategy is unchanged."),
+         rule="Paper only (Dec 13, 2026; hold periods and ranking changed the same day): each week on the last session's close, "
+              "the self-learning ranking agent's top 10 by fill-adjusted expected return from each pick's own entry "
+              "(do-not-buy and bad-data stocks excluded) are the candidates for a 10-slot book (1/10 of the account per "
+              "slot, a stock already held is skipped, free slots buy while cash lasts). Each pick is bought on the next "
+              "session in its own entry style (next open; a pullback limit or breakout stop fills only if the day's range "
+              "reaches it, else it is skipped) and sold at the close of its best hold period (5, 10, 15 or 20 sessions) or "
+              "earlier at its capped target / stop when that is its exit style. Days before the agent's first saved ranking "
+              "are rebuilt from its walk-forward out-of-sample predictions with point-in-time stock stats. Never places "
+              "orders; the live strategy is unchanged."),
 ]
 
 def _common_rules(c):

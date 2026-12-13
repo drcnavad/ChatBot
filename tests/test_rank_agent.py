@@ -82,7 +82,15 @@ check("one row per eligible stock", len(R) == n_elig and R["symbol"].is_unique, 
 check("ranks are 1..N unique", sorted(R["rank"]) == list(range(1, len(R) + 1)))
 need = {"rank", "symbol", "best_horizon", "win_prob", "expected_return", "entry_price", "target", "stop", "confidence", "top_reasons"}
 check("ranking columns", need <= set(R.columns), str(need - set(R.columns)))
-check("best horizon is one of 1/2/5/10", set(R["best_horizon"]) <= set(C.HORIZONS))
+check("production hold periods are 5/10/15/20 sessions", C.HORIZONS == (5, 10, 15, 20) and C.MAX_HORIZON == 20)
+check("best horizon is one of the configured hold periods", set(R["best_horizon"]) <= set(C.HORIZONS))
+check("ranked by rank_score (fill probability x expected return from entry), best first",
+      (R["rank_score"].diff().dropna() <= 1e-12).all() and np.allclose(R["rank_score"], R["fill_prob"] * R["expected_return"], atol=2e-5))
+check("risk_adj_score is kept as an information column", "risk_adj_score" in R.columns)
+check("sell date for a 20-day hold exists (next_sessions covers the longest hold)",
+      (pd.to_datetime(R["sell_date"]).notna()).all() and pd.to_datetime(R["sell_date"]).max() >= pd.to_datetime(R["entry_date"]).iloc[0])
+check("target / stop caps scale to 15 and 20 days", C.target_cap(15) > C.target_cap(10) and C.target_cap(20) > C.target_cap(15)
+      and C.stop_cap(20) > C.stop_cap(10))
 check("target above entry above stop", ((R["target"] > R["entry_price"]) & (R["entry_price"] > R["stop"])).all())
 check("expected sell price follows from the plan's own entry price and return",
       np.allclose(R["expected_exit_price"], R["entry_price"] * (1 + R["expected_return"] + C.ROUND_TRIP), rtol=2e-3, atol=0.011))
@@ -108,12 +116,12 @@ check("ranking file written", (C.RANKINGS_DIR / f"{ds[-1].date()}.csv").exists()
 # 3. journal scoring: a prediction is scored only once its horizon has elapsed, with the right return
 pd_ = dates[600]
 rows = [{"pred_date": str(pd_.date()), "symbol": s, "horizon": h, "is_best": h == 5, "rank": 1, "win_prob": 0.6,
-         "expected_return": 0.01, "entry_style": "market", "exit_style": "time", "model_id": "t"} for h in (1, 5, 10)]
+         "expected_return": 0.01, "entry_style": "market", "exit_style": "time", "model_id": "t"} for h in (5, 10, 20)]
 journal.save(pd.DataFrame(rows, columns=journal.COLS))
-cut2 = {k: v.iloc[:606] for k, v in W.items()}     # bars through t+5 only
+cut2 = {k: v.iloc[:611] for k, v in W.items()}     # bars through t+10 only
 n = journal.score(cut2)
 j = journal.load()
-check("scores only elapsed horizons (1 and 5, not 10)", n == 2 and j.loc[j["horizon"] == 10, "actual_return"].isna().all(), str(n))
+check("scores only elapsed horizons (5 and 10, not 20)", n == 2 and j.loc[j["horizon"] == 20, "actual_return"].isna().all(), str(n))
 e5 = W["Close"][s].iloc[605] / W["Open"][s].iloc[601] - 1 - C.ROUND_TRIP
 check("scored return = next open to close after h, net", np.isclose(j.loc[j["horizon"] == 5, "actual_return"].iloc[0], e5))
 check("rescoring is idempotent", journal.score(cut2) == 0)
@@ -135,6 +143,32 @@ if len(wk):
     from backtest_engine import next_sessions
     nxt = next_sessions(ds[-1], 6)
     check("weekly planned sell = entry + 4 sessions", (pd.to_datetime(wk["sell_date"]) == nxt[4]).all())
+
+# 5. purge gap, registry horizon switch, production paper-book fills
+check("purge gap between training and test is at least h + 1 sessions for every horizon",
+      all(Mdl.train_cutoff(s_, h_) + h_ < s_ and s_ - Mdl.train_cutoff(s_, h_) >= h_ + 1 for s_ in (300, 552, 2000) for h_ in C.HORIZONS))
+reg_old = {"current": "old1", "models": [{"id": "old1", "decision": "promoted", "config": {"groups": ["technical"]}},        # legacy: no horizons field
+            {"id": "new1", "decision": "promoted", "horizons": list(C.HORIZONS), "config": {"groups": ["technical"]}}]}
+check("a champion trained for other horizons is not the champion", Mdl.current_entry(reg_old) is None)
+changed = Mdl.retire_incompatible(reg_old)
+check("old-horizon entries are retired (kept as history), champion cleared, switch logged",
+      changed and reg_old["current"] is None and "retired" in reg_old["models"][0] and "retired" not in reg_old["models"][1]
+      and any(e["event"] == "horizon_switch" for e in __import__("rank_agent.log", fromlist=["read"]).read()))
+reg_old["current"] = "new1"
+check("a current-horizon champion is kept", Mdl.current_entry(reg_old) is not None and not Mdl.retire_incompatible(reg_old))
+from rank_agent import forward as FW  # noqa: E402
+bd = pd.bdate_range("2026-01-05", periods=12)
+Z = pd.DataFrame(100.0, index=bd, columns=["AAA", "BBB", "CCC"])
+pxs = {"Open": Z.copy(), "High": Z * 1.01, "Low": Z * 0.99, "Close": Z.copy()}
+pxs["Low"]["BBB"] = 99.0            # BBB never trades down to a 97 pullback limit; AAA does on the entry day
+pxs["Low"].loc[bd[1], "AAA"] = 96.0
+pk = {bd[0]: pd.DataFrame({"symbol": ["AAA", "BBB", "CCC"], "best_horizon": [5, 5, 5], "entry_style": ["pullback", "pullback", "market"],
+                           "entry_price": [97.0, 97.0, 100.0], "exit_style": ["time"] * 3, "close": [100.0] * 3, "atr": [1.0] * 3})}
+vals_, holds_, tr_ = FW.simulate(px=pxs, start=bd[0], picks=pk)
+fill = {t["symbol"]: t["filled"] for t in tr_}
+check("paper book: a pullback limit fills only when the day's Low reaches it", fill == {"AAA": True, "BBB": False, "CCC": True}, str(fill))
+sold = [t for t in tr_ if t.get("exit_date")]
+check("paper book: time exit at the close of entry + h - 1 sessions", all(t["exit_date"] == str(bd[1 + 4].date()) for t in sold) and len(sold) == 2)
 
 check("agent never imports order code", not any(m in sys.modules for m in ("paper_trade", "manual_trade", "alpaca_paper", "sleeves")))
 
