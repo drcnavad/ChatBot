@@ -43,6 +43,35 @@ def render_ai_predict():
         st.info("No ranking yet. Run 'python -m rank_agent train' then 'python -m rank_agent run' on the Mac mini.")
         return
     cur = next((m for m in reg.get("models", []) if m["id"] == reg.get("current")), {})
+    if "entry_date" not in R:      # rankings written before Dec 13 afternoon: derive the dates from the NYSE calendar
+        from backtest_engine import next_sessions
+        nxt = next_sessions(pd.Timestamp(R["as_of"].iloc[0]), 11)
+        R["entry_date"] = str(nxt[0].date())
+        R["sell_date"] = [str(nxt[int(h) - 1].date()) for h in R["best_horizon"]]
+    import sector_mapping as _sm      # live do-not-buy list + the agent's bad-data exclusions: never shown as picks
+    from rank_agent import config as _C
+    drop = set(_sm.do_not_buy) | set(_C.BAD_DATA_EXCLUDE)
+    excluded_now = sorted(set(R["symbol"]) & drop)
+    R = R[~R["symbol"].isin(drop)].copy()
+    R["rank"] = range(1, len(R) + 1)
+    st.markdown("#### Top 10 buyable")
+    st.caption("The agent's 10 highest-ranked stocks. Do-not-buy stocks and stocks with bad price data are excluded from "
+               "the ranking. Buy on the entry day (next trading session); planned sell = close after the best hold period. "
+               "Research only: the agent does not trade and the live Friday strategy is unchanged.")
+    B = R.head(10)
+    money = lambda v: "" + chr(36) + format(v, ",.2f")
+    st.dataframe(pd.DataFrame({
+        "Rank": B["rank"], "Symbol": B["symbol"], "Best hold": B["horizon_name"],
+        "Entry day": B["entry_date"],
+        "Entry": B["entry_style"].map({"market": "Next open", "pullback": "Pullback limit", "breakout": "Breakout stop"})
+        + " " + B["entry_price"].map(money),
+        "Planned sell": B["sell_date"], "Target": B["target"].map(money),
+        "Stop": B["stop"].map(money), "Exit rule": B["exit_style"].map({"time": "Time exit", "target_stop": "Target/stop, else time"}),
+        "Win prob %": (B["win_prob"] * 100).round(1), "Exp. return %": (B["expected_return"] * 100).round(2),
+        "Confidence": B["confidence"]}), hide_index=True, width='stretch')
+    if excluded_now:
+        st.caption("Excluded from this ranking (do-not-buy or bad data): " + ", ".join(excluded_now))
+    st.markdown("#### Full ranking")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Ranking as of", str(R["as_of"].iloc[0]))
     c2.metric("Stocks ranked", len(R))
@@ -57,7 +86,8 @@ def render_ai_predict():
         "Win prob %": (T["win_prob"] * 100).round(1), "Exp. return %": (T["expected_return"] * 100).round(2),
         "Confidence": T["confidence"], "Past preds": T["Past preds"].fillna(0).astype(int),
         "Past win %": T["Past win %"].round(1), "Past avg P/L %": T["Past avg P/L %"].round(2),
-        "Do-not-buy": T["do_not_buy"].map({True: "blocked", False: ""}), "Why": T["top_reasons"]})
+        "Entry day": T["entry_date"], "Planned sell": T["sell_date"],
+        "Why": T["top_reasons"]})
     st.dataframe(view, hide_index=True, width='stretch', height=560)
     with st.expander("Track record of live predictions (filled in as hold periods end)", expanded=False):
         if not tr.get("scored"):
@@ -72,10 +102,12 @@ def render_ai_predict():
             st.write("No actions logged yet.")
         for e in reversed(log[-60:]):
             icon = {"promoted": "✅", "rejected": "⛔", "refreshed": "🔄", "retrain": "🧠", "features_changed": "🧩",
-                    "horizon_changes": "⏱️", "scored": "📊", "backtest": "📈", "ranked": "🏁"}.get(e.get("event"), "•")
+                    "horizon_changes": "⏱️", "scored": "📊", "backtest": "📈", "ranked": "🏁",
+                    "experiment": "🧪", "experiment_kept": "🧪✅", "experiment_rejected": "🧪⛔", "forward_paper": "📒"}.get(e.get("event"), "•")
             st.markdown(f"{icon} **{e.get('time_ct')} · {e.get('event')}** · {e.get('summary', '')}".replace("$", "\\$"))
             extra = {k: v for k, v in e.items() if k not in ("time_ct", "event", "summary")}
-            if extra and e.get("event") in ("promoted", "rejected", "refreshed", "features_changed", "horizon_changes", "retrain"):
+            if extra and e.get("event") in ("promoted", "rejected", "refreshed", "features_changed", "horizon_changes", "retrain",
+                                                 "experiment", "experiment_kept", "experiment_rejected"):
                 with st.popover("details"):
                     st.json(extra)
     if rep:

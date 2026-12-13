@@ -29,7 +29,24 @@ All refuse while run_all.py / pipeline_watchdog.py runs (--force overrides). Thr
 - Dashboard: "AI Predict" tab (dashboard/ai_predict.py).
 - Tests: tests/test_rank_agent.py (no look-ahead, ranking shape, journal scoring).
 
-## Proposed schedule (not installed)
+## Schedule (installed Dec 13, 2026, approved by Chirag)
+launchd user agent com.stockanalysis.rank-agent: template launchd/com.stockanalysis.rank-agent.plist, installed as
+~/Library/LaunchAgents/com.stockanalysis.rank-agent.plist. Mon-Fri 4:45 PM CT, after the 3:05 PM after-close step and
+outside the 4:05-4:30 PM window. Logs: Reports/logs/launchd_rank_agent.log / .err. If run_all.py / pipeline_watchdog.py is
+running it waits and retries every 5 min for up to 90 min instead of skipping the day. Check: launchctl print gui/$(id -u)/com.stockanalysis.rank-agent
+Manual:
 Mon-Fri 4:45 PM CT, after the 3:05 PM after-close step and outside the 4:05-4:30 PM window:
   cd ~/Stock\ Analysis && /opt/anaconda3/bin/python -m rank_agent run
 
+
+## Exclusions
+Do-not-buy stocks (sector_mapping.do_not_buy, read live) and config.BAD_DATA_EXCLUDE are left out of the ranking and picks.
+Bad-wick repair: data.clean_bad_wicks fixes isolated bad Low/High prints (e.g. VZ 2026-01-08 Low 9.93) in the agent's copy only.
+
+## Forward-test paper line
+forward_test.STRATEGIES has "AI Rank Agent" (rank_agent/forward.py): weekly top 10, buy next session open, sell at the best
+hold period or target/stop. Paper only; shows on the Strategy tab leaderboard like the other paper strategies.
+
+## Experiments
+python -m rank_agent.experiments: walk-forward comparison of model variants (results rank_agent/data/experiments.json, logged
+as experiment_* in actions_log.jsonl).

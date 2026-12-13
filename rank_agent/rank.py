@@ -8,6 +8,7 @@ from rank_agent import features as F
 from rank_agent import model as Mdl
 from rank_agent import outcomes as O
 from rank_agent.log import log
+import backtest_engine as be  # noqa: E402  next_sessions (NYSE calendar)
 
 WORDS = {
     "rs_short": "short-term relative strength", "rs_long": "longer-term relative strength", "rs_short_rank": "RS rank",
@@ -131,6 +132,9 @@ def daily(as_of=None, write=True, W=None, fund=None, earn=None, entry=None, bund
     R = R.reset_index()
     R.insert(1, "as_of", str(d.date()))
     R["model_id"] = entry["id"] if entry else ""
+    nxt = be.next_sessions(d, 10 + 1)
+    R["entry_date"] = str(nxt[0].date())                                   # next trading session (buy day)
+    R["sell_date"] = [str(nxt[int(h) - 1].date()) for h in R["best_horizon"]]   # close of session entry + h - 1
     if write:
         C.RANKINGS_DIR.mkdir(parents=True, exist_ok=True)
         path = C.RANKINGS_DIR / f"{d.date()}.csv"

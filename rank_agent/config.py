@@ -38,3 +38,11 @@ TARGET_ATR, STOP_ATR = 1.5, 1.0               # target / stop distance in ATRs x
 PULLBACK_ATR = 0.5                            # pullback limit = close - 0.5 ATR
 RANK_BUCKETS = [(1, 10), (11, 25), (26, 50), (51, 100), (101, 999)]
 
+BUSY_WAIT_STEP_MIN = 5                        # pipeline running: wait and retry instead of skipping the day
+BUSY_WAIT_MAX_MIN = 90
+
+# Data-quality exclusions (Dec 13, 2026 scan of all 135 tradable symbols: unadjusted splits, reversing jumps, stale or
+# missing stretches, zero-volume filler bars, bad wicks, and a 5-year comparison with Yahoo split-adjusted closes).
+# No stock's data was found incorrect after the bad-wick repair in data.clean_bad_wicks, so the list is empty.
+# Add "SYM": "reason" to keep a stock out of the agent's ranking and picks (symbols.json and the DB are never edited).
+BAD_DATA_EXCLUDE = {}

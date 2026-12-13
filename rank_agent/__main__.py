@@ -3,6 +3,7 @@
        python -m rank_agent report                                        (re-run walk-forward + report.md)
 Read-only research agent: never places orders, never edits project tables or code outside rank_agent/data/."""
 import argparse
+import time
 import os
 import sys
 from datetime import datetime, timedelta
@@ -26,9 +27,14 @@ def main(argv=None):
     ap.add_argument("--as-of")
     ap.add_argument("--force", action="store_true", help="run even while the pipeline runs")
     a = ap.parse_args(argv)
-    if _pipeline_busy() and not a.force:
-        print("run_all.py / pipeline_watchdog.py is running: try again after it finishes (or --force).")
-        return 2
+    waited = 0
+    while _pipeline_busy() and not a.force:
+        if waited >= C.BUSY_WAIT_MAX_MIN:
+            print(f"run_all.py / pipeline_watchdog.py still running after {waited} min: giving up today.")
+            return 2
+        print(f"run_all.py / pipeline_watchdog.py is running: waiting {C.BUSY_WAIT_STEP_MIN} min ...", flush=True)
+        time.sleep(C.BUSY_WAIT_STEP_MIN * 60)
+        waited += C.BUSY_WAIT_STEP_MIN
     from rank_agent import model as Mdl
     if a.cmd == "train":
         Mdl.train(backtest=True if a.backtest else None)

@@ -12,9 +12,21 @@ import db  # noqa: E402
 import sector_mapping as sm  # noqa: E402
 
 
-def universe():
-    """Tradable stocks (symbols.json via sector_mapping), no benchmarks."""
-    return list(sm.tradable_symbols)
+def universe(include_excluded=False):
+    """Tradable stocks (symbols.json via sector_mapping), no benchmarks, minus do-not-buy (read live from
+    sector_mapping.do_not_buy, so it follows block/unblock) and minus config.BAD_DATA_EXCLUDE."""
+    syms = list(sm.tradable_symbols)
+    if include_excluded:
+        return syms
+    drop = excluded()
+    return [s for s in syms if s not in drop]
+
+
+def excluded():
+    """{symbol: reason} kept out of the agent's ranking: do-not-buy + bad-data list."""
+    out = {s: "do-not-buy list" for s in sm.do_not_buy if s in sm.tradable_symbols}
+    out.update({s: f"bad data: {r}" for s, r in C.BAD_DATA_EXCLUDE.items()})
+    return out
 
 
 def reference_symbols():
@@ -23,9 +35,28 @@ def reference_symbols():
 
 def load_wide(start=C.BARS_START, end=None, symbols=None):
     """{'Open','High','Low','Close','Volume'} -> Date x Symbol frames for the universe + sector ETFs + SPY/QQQ."""
-    syms = list(dict.fromkeys((symbols or universe()) + reference_symbols()))
+    syms = list(dict.fromkeys((symbols or universe(include_excluded=True)) + reference_symbols()))
     bars = db.load_bars(symbols=syms, start=start, end=end)
-    return bars_to_wide(bars)
+    return bars_to_wide(clean_bad_wicks(bars))
+
+
+def clean_bad_wicks(bars, tol=0.4):
+    """Repair isolated bad prints in the agent's copy of the bars (the DB is never modified). A Low more than tol
+    below the lower of Open/Close (e.g. VZ 2026-01-08: Low 9.93 with Open/Close about 38) or a High that far above
+    the higher of them becomes that body extreme. Real crash wicks (e.g. TRGP 2020-03-09) stay untouched."""
+    b = bars.copy()
+    body_lo = b[["Open", "Close"]].min(axis=1)
+    body_hi = b[["Open", "Close"]].max(axis=1)
+    # ... and the wick is also far outside the neighbouring sessions' range (an isolated print, not a wild day)
+    g = b.groupby("Symbol", sort=False)
+    nb_low = pd.concat([g["Low"].shift(1), g["Low"].shift(-1)], axis=1).min(axis=1)
+    nb_high = pd.concat([g["High"].shift(1), g["High"].shift(-1)], axis=1).max(axis=1)
+    bad_low = (b["Low"] < body_lo * (1 - tol)) & (b["Low"] < nb_low * (1 - tol))
+    bad_high = (b["High"] > body_hi * (1 + tol)) & (b["High"] > nb_high * (1 + tol))
+    b.loc[bad_low, "Low"] = body_lo[bad_low]
+    b.loc[bad_high, "High"] = body_hi[bad_high]
+    b.attrs["bad_wicks_fixed"] = int(bad_low.sum() + bad_high.sum())
+    return b
 
 
 def bars_to_wide(bars):

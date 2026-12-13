@@ -100,6 +100,23 @@ check("scored return = next open to close after h, net", np.isclose(j.loc[j["hor
 check("rescoring is idempotent", journal.score(cut2) == 0)
 summ = journal.summarize()
 check("summary has hit rate by horizon and rank bucket", "by_horizon" in summ and "by_rank_bucket" in summ)
+# 4. bad-wick repair, exclusions, entry/sell dates
+from rank_agent import data as D  # noqa: E402
+bb = pd.DataFrame({"Symbol": ["AAA"] * 4, "Date": dates[:4], "Open": [10, 10, 10, 10.0], "High": [10.2, 10.3, 10.2, 10.3],
+                   "Low": [9.8, 2.0, 9.9, 9.8], "Close": [10, 10.1, 10, 10.1], "Volume": 1e6})
+cb = D.clean_bad_wicks(bb)
+check("bad low print repaired, normal bars untouched", cb["Low"].iloc[1] == 10.0 and cb["Low"].iloc[0] == 9.8 and bb["Low"].iloc[1] == 2.0)
+ex = D.excluded()
+check("do-not-buy names are excluded from the agent universe", set(sm.do_not_buy) & set(sm.tradable_symbols) <= set(ex)
+      and not (set(D.universe()) & set(sm.do_not_buy)))
+check("ranking has entry and planned sell dates", {"entry_date", "sell_date"} <= set(R.columns)
+      and (pd.to_datetime(R["sell_date"]) >= pd.to_datetime(R["entry_date"])).all())
+wk = R[R["best_horizon"] == 5]
+if len(wk):
+    from backtest_engine import next_sessions
+    nxt = next_sessions(ds[-1], 6)
+    check("weekly planned sell = entry + 4 sessions", (pd.to_datetime(wk["sell_date"]) == nxt[4]).all())
+
 check("agent never imports order code", not any(m in sys.modules for m in ("paper_trade", "manual_trade", "alpaca_paper", "sleeves")))
 
 print(f"\n{len(FAIL)} failures" if FAIL else "\nall rank_agent checks passed")
