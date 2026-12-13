@@ -1,0 +1,107 @@
+"""rank_agent (AI ranking agent, read-only): no look-ahead in features and labels (truncating the data never changes a
+past row), ranking output shape / unique ranks, journal scoring only after the horizon elapses. Synthetic bars and
+temp files only: no DB writes, no network, no account."""
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(ROOT)
+os.environ["RANK_AGENT_DATA"] = tempfile.mkdtemp(prefix="rank_agent_test_")
+import isolate  # noqa: E402,F401
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+import sector_mapping as sm  # noqa: E402
+from rank_agent import config as C  # noqa: E402
+from rank_agent import features as F  # noqa: E402
+from rank_agent import journal  # noqa: E402
+from rank_agent import model as Mdl  # noqa: E402
+from rank_agent import outcomes as O  # noqa: E402
+from rank_agent import rank  # noqa: E402
+
+FAIL = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + (f"  ({detail})" if detail and not ok else ""))
+    if not ok:
+        FAIL.append(name)
+
+
+rng = np.random.default_rng(0)
+SYMS = list(sm.tradable_symbols)[:24]
+ALL = SYMS + sorted(set(sm.sector_etfs) | {"SPY", "QQQ"})
+dates = pd.bdate_range("2018-01-01", periods=700)
+rets = rng.normal(0.0004, 0.015, (len(dates), len(ALL)))
+close = pd.DataFrame(100 * np.exp(np.cumsum(rets, axis=0)), index=dates, columns=ALL)
+opn = close.shift(1).fillna(close) * (1 + rng.normal(0, 0.003, close.shape))
+W = {"Close": close, "Open": opn, "High": np.maximum(close, opn) * 1.01, "Low": np.minimum(close, opn) * 0.99,
+     "Volume": pd.DataFrame(rng.integers(100000, 1000000, close.shape).astype(float), index=dates, columns=ALL)}
+fund = pd.DataFrame({"Symbol": SYMS, "FiscalDateEnding": dates[300], "Available": dates[300] + pd.Timedelta(days=60),
+                     "rev_ttm": 1000.0, "ni_ttm": rng.normal(100, 50, len(SYMS)), "shares": 10.0,
+                     "f_rev_growth": rng.normal(0.1, 0.1, len(SYMS)), "f_net_margin": 0.1, "f_roe": 0.2, "f_de": 1.0})
+earn = pd.DataFrame({"Symbol": SYMS[:5], "Date": dates[450], "Time": "PM"})
+
+# 1. no look-ahead: features and labels on data cut at day K equal the full-data values for every date before K
+K = 520
+cut = {k: v.iloc[:K] for k, v in W.items()}
+full = F.build_features(W, fund, earn, symbols=SYMS)
+part = F.build_features(cut, fund, earn, symbols=SYMS)
+feats = F.all_features()
+a = full.loc[part.index, feats].to_numpy(float)
+b = part[feats].to_numpy(float)
+same = np.isclose(a, b, equal_nan=True, rtol=1e-9, atol=1e-12)
+check("features identical when future bars are removed", same.all(),
+      str([feats[j] for j in np.where(~same.all(axis=0))[0]]))
+lf, lp = O.labels(W, SYMS), O.labels(cut, SYMS)
+for h in C.HORIZONS:
+    last_ok = dates[K - 1 - h]
+    x = lp.xs(last_ok, level="Date")[f"ret_{h}"]
+    check(f"label h={h} known exactly h sessions later", x.notna().all() and np.allclose(x, lf.xs(last_ok, level="Date")[f"ret_{h}"]))
+    check(f"label h={h} unknown before the horizon ends", lp.xs(dates[K - h], level="Date")[f"ret_{h}"].isna().all())
+s = SYMS[0]
+t = dates[400]
+exp = W["Close"][s].iloc[405] / W["Open"][s].iloc[401] - 1 - C.ROUND_TRIP
+check("label = next open to close after h, net of cost", np.isclose(lf.loc[(t, s), "ret_5"], exp))
+check("fundamentals hidden until the reporting lag", np.isnan(full.loc[(dates[330], s), "f_net_margin_rk"])
+      and not np.isnan(full.loc[(dates[360], s), "f_net_margin_rk"]))
+v = full.loc[(dates[450], SYMS[0]), "days_since_earn"]
+check("earnings report day is not counted as known on that day", np.isnan(v) or v > 0)
+
+# 2. ranking output: train a tiny model on the synthetic data, rank the last day
+Mdl.PARAMS.update(max_iter=10, min_samples_leaf=20)
+_, syms, df, ds = Mdl.load_dataset(W, fund, earn, symbols=SYMS)
+models = Mdl.fit(df, feats, Mdl.PARAMS)
+R = rank.daily(W=W, fund=fund, earn=earn, entry={"id": "test"}, bundle={"models": models, "features": feats}, write=True,
+               quiet=True, symbols=SYMS)
+n_elig = int(df[df["dpos"] == len(ds) - 1].shape[0])
+check("one row per eligible stock", len(R) == n_elig and R["symbol"].is_unique, f"{len(R)} vs {n_elig}")
+check("ranks are 1..N unique", sorted(R["rank"]) == list(range(1, len(R) + 1)))
+need = {"rank", "symbol", "best_horizon", "win_prob", "expected_return", "entry_price", "target", "stop", "confidence", "top_reasons"}
+check("ranking columns", need <= set(R.columns), str(need - set(R.columns)))
+check("best horizon is one of 1/2/5/10", set(R["best_horizon"]) <= set(C.HORIZONS))
+check("target above entry above stop", ((R["target"] > R["entry_price"]) & (R["entry_price"] > R["stop"])).all())
+check("ranking file written", (C.RANKINGS_DIR / f"{ds[-1].date()}.csv").exists())
+
+# 3. journal scoring: a prediction is scored only once its horizon has elapsed, with the right return
+pd_ = dates[600]
+rows = [{"pred_date": str(pd_.date()), "symbol": s, "horizon": h, "is_best": h == 5, "rank": 1, "win_prob": 0.6,
+         "expected_return": 0.01, "entry_style": "market", "exit_style": "time", "model_id": "t"} for h in (1, 5, 10)]
+journal.save(pd.DataFrame(rows, columns=journal.COLS))
+cut2 = {k: v.iloc[:606] for k, v in W.items()}     # bars through t+5 only
+n = journal.score(cut2)
+j = journal.load()
+check("scores only elapsed horizons (1 and 5, not 10)", n == 2 and j.loc[j["horizon"] == 10, "actual_return"].isna().all(), str(n))
+e5 = W["Close"][s].iloc[605] / W["Open"][s].iloc[601] - 1 - C.ROUND_TRIP
+check("scored return = next open to close after h, net", np.isclose(j.loc[j["horizon"] == 5, "actual_return"].iloc[0], e5))
+check("rescoring is idempotent", journal.score(cut2) == 0)
+summ = journal.summarize()
+check("summary has hit rate by horizon and rank bucket", "by_horizon" in summ and "by_rank_bucket" in summ)
+check("agent never imports order code", not any(m in sys.modules for m in ("paper_trade", "manual_trade", "alpaca_paper", "sleeves")))
+
+print(f"\n{len(FAIL)} failures" if FAIL else "\nall rank_agent checks passed")
+sys.exit(1 if FAIL else 0)
+
