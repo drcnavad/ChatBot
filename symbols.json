@@ -90,7 +90,6 @@
   "LH": {"sector": "Health Care", "name": "Labcorp Holdings Inc.", "tradable": true, "aliases": ["Labcorp", "Laboratory Corporation"], "ambiguous": true},
   "EL": {"sector": "Consumer Staples", "name": "The Estée Lauder Companies Inc.", "tradable": true, "aliases": ["Estee Lauder", "Estée Lauder"], "ambiguous": true},
   "ACN": {"sector": "Technology", "name": "Accenture plc", "tradable": true, "aliases": ["Accenture"]},
-  "PTC": {"sector": "Technology", "name": "PTC Inc.", "tradable": true, "aliases": ["PTC Inc", "Parametric Technology"]},
   "ULTA": {"sector": "Consumer Discretionary", "name": "Ulta Beauty, Inc.", "tradable": true, "aliases": ["Ulta Beauty", "Ulta"]},
   "IT": {"sector": "Technology", "name": "Gartner, Inc.", "tradable": true, "aliases": ["Gartner"], "ambiguous": true},
   "MPC": {"sector": "Energy", "name": "Marathon Petroleum Corporation", "tradable": true, "aliases": ["Marathon Petroleum"]},
