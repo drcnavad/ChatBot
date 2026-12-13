@@ -5,6 +5,7 @@ the fallbacks (no key, model quoting an invented figure, model crash), the follo
 fall-through, ollama skipped) and the pop-up body rendered headless (Refresh button, disclaimer, no exception)."""
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -158,6 +159,36 @@ cap = " ".join(c.value for c in at.caption)
 check("pop-up shows the note, the template caption and the disclaimer",
       "NVDA" in md and "Thesis" in md and "Template note" in cap and ai.DISCLAIMER in cap, cap)
 check("pop-up has a Refresh button and a follow-up form", any(b.label == "Refresh" for b in at.button) and any("follow-up" in (t.label or "") for t in at.text_input))
+
+# ---- dollar signs: Streamlit markdown reads $...$ as math, so the pop-up escapes them when rendering only
+BS = chr(92)
+check("escape_dollars escapes every dollar sign",
+      ai.escape_dollars("Close $609.70 vs Fair Value Composite $577.45 (low $152.38, high $952.00)")
+      == "Close " + BS + "$609.70 vs Fair Value Composite " + BS + "$577.45 (low " + BS + "$152.38, high " + BS + "$952.00)")
+check("escape_dollars does not double-escape an already escaped dollar",
+      ai.escape_dollars("a " + BS + "$4 B deal and a $3.9 B change") == "a " + BS + "$4 B deal and a " + BS + "$3.9 B change")
+check("escape_dollars is idempotent and leaves text without dollars alone",
+      ai.escape_dollars(ai.escape_dollars("$5")) == BS + "$5" and ai.escape_dollars("no dollars") == "no dollars" and ai.escape_dollars(None) == "")
+check("number guard still sees raw dollar text", ai.unsupported_numbers("Close $609.70 vs $577.45", "close $609.70 fair $577.45") == [])
+ai.CACHE = os.path.join(TMP, "ui.json")          # the cache path the headless pop-up script uses
+DOLLAR_NOTE = ("**NVDA · NVIDIA Corporation — HOLD** (conviction: medium)\n\n*Thesis:* Close $609.70 vs FairValue_Composite $577.45.\n\n"
+               "**Sentiment & news:** a new $4 B F-35 contract and a $3.9 B change.")
+ai.cache_put("NVDA", "2026-12-11", {"text": DOLLAR_NOTE, "provider": "fake", "model": "fake", "made_at": "2026-12-12 01:00"})
+script2 = script.replace("ai._llm = lambda m, call=None: None",
+                         "ai._llm = lambda m, call=None: {'text': 'We see $127.69 now and $229.12 later.', 'provider': 'fake', 'model': 'fake'}")
+assert script2 != script
+at2 = AppTest.from_string(script2, default_timeout=60).run()
+md2 = " ".join(x.value for x in at2.markdown)
+check("cached note renders with escaped dollar signs", not at2.exception and (BS + "$609.70") in md2 and (BS + "$3.9 B") in md2, md2[:300])
+check("cached note text in the cache file stays raw (not escaped)",
+      json.load(open(os.path.join(TMP, "ui.json")))["NVDA|2026-12-11"]["text"] == DOLLAR_NOTE)
+at2.text_input(key="ai_q_NVDA").set_value("Is $127.69 fair?")
+[b for b in at2.button if b.label == "Ask"][0].click()
+at2.run()
+md3 = "\n".join(x.value for x in at2.markdown)
+check("follow-up question and answer render with escaped dollar signs",
+      not at2.exception and ("**You:** Is " + BS + "$127.69 fair?") in md3 and ("We see " + BS + "$127.69 now and " + BS + "$229.12 later.") in md3
+      and not re.search(r"(?<!" + BS + BS + r")\$", md3), md3[:600])
 
 print("\nAI NOTE OK" if not FAIL else f"\nAI NOTE FAILURES ({len(FAIL)}): {FAIL}")
 sys.exit(1 if FAIL else 0)

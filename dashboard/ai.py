@@ -74,6 +74,12 @@ def _clip(s, n=140):
     return s if len(s) <= n else s[:n - 1].rstrip() + "…"
 
 
+def escape_dollars(text):
+    """Text safe for st.markdown: Streamlit reads $...$ as LaTeX math, so every dollar sign that is not already escaped
+    becomes a backslash + dollar sign (a literal dollar). Applied only when rendering; the stored note and the number guard keep the raw text."""
+    return re.sub(r"(?<!\\)\$", r"\\$", str(text if text is not None else ""))
+
+
 # ----------------------------------------------------------------------------- the data block
 def gather(ticker, ticker_df=None, signal="", why="", today=None):
     """Every figure the note may use, read from the project's tables. Missing pieces stay None and are listed in
@@ -506,7 +512,7 @@ def _render(ticker, ticker_df, signal, why):
         st.session_state.pop(f"ai_hist_{sym}", None)
     with st.spinner(f"Writing the analyst note for {sym}…"):
         res = build_note(ticker, ticker_df, signal, why, force=force)
-    st.markdown(res["text"])
+    st.markdown(escape_dollars(res["text"]))
     if res["source"] == "template":
         st.caption("Template note written from dashboard data" + (f" — {res['why']}." if res["why"] else "."))
     else:
@@ -520,13 +526,13 @@ def _render(ticker, ticker_df, signal, why):
         with st.expander("Saved headlines (no model)"):
             for lab, hs in heads:
                 if hs:
-                    st.markdown(f"**{lab}**\n" + "\n".join(f"- {h['title']} — {h['source']}, {h['date']}" for h in hs))
+                    st.markdown(escape_dollars(f"**{lab}**\n" + "\n".join(f"- {h['title']} — {h['source']}, {h['date']}" for h in hs)))
     with st.expander("Data used (every figure in the note comes from here)"):
         st.code(res["block"], language=None)
     hist = st.session_state.setdefault(f"ai_hist_{sym}", [])
     for q, a in hist:
-        st.markdown(f"**You:** {q}")
-        st.markdown(a)
+        st.markdown(escape_dollars(f"**You:** {q}"))
+        st.markdown(escape_dollars(a))
     with st.form(f"ai_followup_{sym}", clear_on_submit=True):
         q = st.text_input("Ask a follow-up (same analyst, same data)", key=f"ai_q_{sym}", placeholder=f"e.g. What would change your view on {sym}?")
         asked = st.form_submit_button("Ask")
@@ -535,10 +541,10 @@ def _render(ticker, ticker_df, signal, why):
             text, info = follow_up(res, hist, q.strip())
         if text:
             hist.append((q.strip(), text))
-            st.markdown(f"**You:** {q.strip()}")
-            st.markdown(text)
+            st.markdown(escape_dollars(f"**You:** {q.strip()}"))
+            st.markdown(escape_dollars(text))
         else:
-            st.info(info)
+            st.info(escape_dollars(info))
 
 
 @st.dialog("Analyst note", width="large")
