@@ -37,6 +37,13 @@ HOLDOUT_DAYS = 126                            # champion/challenger comparison w
 PROMOTE_MARGIN = 0.002                        # challenger must beat champion's holdout score by this much
 MIN_STOCK_SAMPLES = 60                        # OOS predictions needed before a stock's own horizon record counts
 TOP_N = 10
+# Dec 13, 2026 (Chirag): ranking = fill probability x expected return from the entry PER HOLD DAY, and the most volatile 20% of
+# the day's stocks (63-day volatility, measured that day only) are ranked below everyone else. Walk-forward 2019-2026 (report.md):
+# sort by per-day score alone 35.1% CAGR / Sharpe 0.98 / max drawdown -49%; with the top 20% volatile dropped 26.2% / 1.07 / -33%;
+# dropping 33% (63d) 15.6% / 0.81 / -30%, (21d) 19.2% / 0.91 / -33%; equal-weight universe 28.3% / 1.20 / -38%.
+RANK_PER_DAY = True
+VOL_EXCLUDE_FRAC = 0.20
+VOL_EXCLUDE_COL = "vol_63"
 RETRAIN_EVERY_DAYS = 7                        # 'run' retrains when the current model is this old
 KEEP_MODELS = 4                               # model files kept on disk (registry keeps every entry)
 N_THREADS = int(os.environ.get("RANK_AGENT_THREADS", "4"))   # don't hog the Mac mini

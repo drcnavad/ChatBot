@@ -132,10 +132,11 @@ def daily(as_of=None, write=True, W=None, fund=None, earn=None, entry=None, bund
         rows.append({"symbol": sym, "best_horizon": h, "horizon_name": C.HORIZON_NAMES[h], "win_prob": round(wp, 4),
                      "expected_return": round(er, 5), "fill_prob": round(fill, 3),
                      "expected_return_open": round(float(r[f"exp_ret_{h}"]), 5),
-                     # rank_score = fill probability x expected return from the plan's own entry: THE sort key (Dec 13, 2026).
+                     # rank_score = fill probability x expected return from the plan's own entry, per hold day: THE sort key (Dec 13, 2026).
                      # risk_adj_score (the same per unit of volatility x sqrt h) is kept for information only: in the
                      # walk-forward backtest ranking by it gave away most of the edge.
-                     "rank_score": round(pl["plan_ret"], 5),
+                     "rank_score": round(pl["plan_ret"] / (h if C.RANK_PER_DAY else 1), 5),     # per hold day (Dec 13, 2026)
+                     "vol_63": round(float(x["vol_63"]), 4),
                      "risk_adj_score": pl["plan_ret"] / (max(float(x["vol_21"]), 0.01) * np.sqrt(h)),   # 1%/day vol floor: pinned (deal) stocks do not top the list
                      "close": round(close, 2), "entry_style": en, "entry_price": round(entry_px, 2),
                      "expected_exit_price": round(exit_px, 2),
@@ -153,7 +154,8 @@ def daily(as_of=None, write=True, W=None, fund=None, earn=None, entry=None, bund
         R["do_not_buy"] = R.index.isin(sm.do_not_buy)
     except Exception:
         R["do_not_buy"] = False
-    R = R.sort_values(["rank_score", "expected_return"], ascending=False)
+    R["vol_excluded"] = R["vol_63"] > R["vol_63"].quantile(1 - C.VOL_EXCLUDE_FRAC)   # most volatile 20% today: ranked last
+    R = R.sort_values(["vol_excluded", "rank_score", "expected_return"], ascending=[True, False, False])
     R.insert(0, "rank", np.arange(1, len(R) + 1))
     R["risk_adj_score"] = R["risk_adj_score"].round(3)
     R = R.reset_index()

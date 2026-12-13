@@ -44,11 +44,11 @@ def pct(x, nd=1):
 def production_section(prod):
     """Markdown lines for the production-setup backtest (backtest.run result)."""
     v = prod["variants"]
-    p = v["rank_score"]
+    p = v["production"]
     u, q = prod["universe"], prod["QQQ"]
     L = ["## Production setup (exactly what the agent does), walk-forward", "",
          f"{prod['period'][0]} .. {prod['period'][1]}. Weekly decision (last session of the week); candidates = the top 10 by rank "
-         "score (fill probability x expected return from the pick's own entry); 10-slot paper book, slot = 1/10 of the account, a "
+         "score (fill probability x expected return from the pick's own entry, per hold day; the most volatile 20% of that day's stocks by 63-day volatility are ranked last); 10-slot paper book, slot = 1/10 of the account, a "
          "free slot buys the next candidate not already held; entry per the stock's own style (pullback / breakout orders fill only "
          "when the day's range reaches them, else skipped); exit at its hold period (5/10/15/20 sessions) or its capped target / "
          "stop; 0.1% per side. Entry styles, hold periods and fill rates come from point-in-time stock stats (each year uses only "
@@ -56,7 +56,7 @@ def production_section(prod):
          "| Strategy | CAGR | Sharpe | Max drawdown | Total | Closed trades | Win rate | Avg trade | Avg hold | Invested | Avg trade vs universe |",
          "|---|---|---|---|---|---|---|---|---|---|---|"]
     for k, s in v.items():
-        name = "**Production: top-10 by fill-adjusted expected return**" if k == "rank_score" else s["label"]
+        name = "**" + s["label"] + "**" if k == "production" else s["label"]
         L.append(f"| {name} | {pct(s['cagr'])} | {s['sharpe']:.2f} | {pct(s['max_dd'])} | {pct(s['total'], 0)} | {s['closed']} | "
                  f"{pct(s['win_rate'], 0)} | {pct(s['avg_trade'], 2)} | {s['avg_hold_sessions']:.1f}d | {pct(s['invested'], 0)} | "
                  f"{pct(s['avg_excess_vs_universe'], 2)} ({pct(s['share_beating_universe'], 0)} beat it) |")
@@ -79,7 +79,7 @@ def production_section(prod):
                    "the extra return comes mostly from holding riskier, more volatile stocks, not from a clear edge per unit of risk.")
     else:
         verdict = (f"No edge: production earned {pct(p['cagr'])} against {pct(u['cagr'])} for the equal-weight universe "
-                   f"(Sharpe {p['sharpe']:.2f} vs {u['sharpe']:.2f}).")
+                   f"(Sharpe {p['sharpe']:.2f} vs {u['sharpe']:.2f}; max drawdown {pct(p['max_dd'], 0)} vs {pct(u['max_dd'], 0)}).")
     L += ["**Honest read:** " + verdict + " The rank IC is about 0.01 at every horizon, so the model's stock selection is weak; "
           "the spread between years is large (see the table), and a single 8-year path is one sample. Treat the list as research.", ""]
     return L

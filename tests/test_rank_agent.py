@@ -84,8 +84,11 @@ need = {"rank", "symbol", "best_horizon", "win_prob", "expected_return", "entry_
 check("ranking columns", need <= set(R.columns), str(need - set(R.columns)))
 check("production hold periods are 5/10/15/20 sessions", C.HORIZONS == (5, 10, 15, 20) and C.MAX_HORIZON == 20)
 check("best horizon is one of the configured hold periods", set(R["best_horizon"]) <= set(C.HORIZONS))
-check("ranked by rank_score (fill probability x expected return from entry), best first",
-      (R["rank_score"].diff().dropna() <= 1e-12).all() and np.allclose(R["rank_score"], R["fill_prob"] * R["expected_return"], atol=2e-5))
+ok_rows, hi_vol = R[~R["vol_excluded"]], R[R["vol_excluded"]]
+check("ranked by rank_score = fill probability x expected return from entry per hold day, best first; volatile 20% last",
+      (ok_rows["rank_score"].diff().dropna() <= 1e-12).all() and (hi_vol["rank_score"].diff().dropna() <= 1e-12).all()
+      and R["vol_excluded"].is_monotonic_increasing and np.allclose(R["rank_score"], R["fill_prob"] * R["expected_return"] / R["best_horizon"], atol=2e-5)
+      and abs(R["vol_excluded"].mean() - C.VOL_EXCLUDE_FRAC) <= 0.1 and (R.loc[R["vol_excluded"], "vol_63"].min() >= R.loc[~R["vol_excluded"], "vol_63"].max() - 1e-9))
 check("risk_adj_score is kept as an information column", "risk_adj_score" in R.columns)
 check("sell date for a 20-day hold exists (next_sessions covers the longest hold)",
       (pd.to_datetime(R["sell_date"]).notna()).all() and pd.to_datetime(R["sell_date"]).max() >= pd.to_datetime(R["entry_date"]).iloc[0])

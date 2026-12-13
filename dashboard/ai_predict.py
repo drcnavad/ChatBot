@@ -49,7 +49,7 @@ def render_ai_predict():
         nxt = next_sessions(pd.Timestamp(R["as_of"].iloc[0]), _C0.MAX_HORIZON + 1)
         R["entry_date"] = str(nxt[0].date())
         R["sell_date"] = [str(nxt[int(h) - 1].date()) for h in R["best_horizon"]]
-    for col, default in (("rank_score", float("nan")), ("fill_prob", 1.0), ("expected_exit_price", float("nan")), ("target_pct", float("nan")), ("stop_pct", float("nan"))):
+    for col, default in (("vol_excluded", False), ("rank_score", float("nan")), ("fill_prob", 1.0), ("expected_exit_price", float("nan")), ("target_pct", float("nan")), ("stop_pct", float("nan"))):
         if col not in R:           # ranking written before the Dec 13 entry-price fix
             R[col] = default
     import sector_mapping as _sm      # live do-not-buy list + the agent's bad-data exclusions: never shown as picks
@@ -93,7 +93,7 @@ def render_ai_predict():
     sc = " / ".join(f"-{_C.stop_cap(h) * 100:g}%" for h in _C.HORIZONS)
     st.caption(f"Target / stop = robust ATR (median daily range) x sqrt(hold days), capped per hold period: target at most {tc} "
                f"and stop at most {sc} for " + " / ".join(str(h) for h in _C.HORIZONS) + f"-day holds, and never below {_C.BAND_FLOOR * 100:g}% of the cap. "
-               "Rank = fill chance x expected return from the entry price (the best hold period is the one with the highest return per day).")
+               "Rank = fill chance x expected return from the entry price, per hold day; the most volatile 20% of stocks (63-day volatility) are ranked last.")
     T = R.merge(_past(j), on="symbol", how="left")
     view = pd.DataFrame({
         "Rank": T["rank"], "Symbol": T["symbol"], "Best hold": T["horizon_name"],
@@ -101,7 +101,7 @@ def render_ai_predict():
         "Fill chance %": (T["fill_prob"] * 100).round(0),
         "Expected sell $": T["expected_exit_price"], "Exp. return % (from entry)": (T["expected_return"] * 100).round(2),
         "Target $": T["target"], "Stop $": T["stop"], "Exit": T["exit_style"].map(EXIT),
-        "Win prob %": (T["win_prob"] * 100).round(1),
+        "Win prob %": (T["win_prob"] * 100).round(1), "Too volatile": T["vol_excluded"] if "vol_excluded" in T else False,
         "Confidence": T["confidence"], "Past preds": T["Past preds"].fillna(0).astype(int),
         "Past win %": T["Past win %"].round(1), "Past avg P/L %": T["Past avg P/L %"].round(2),
         "Entry day": T["entry_date"], "Planned sell": T["sell_date"],

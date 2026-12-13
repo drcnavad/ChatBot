@@ -315,7 +315,8 @@ STRATEGIES = [
               "starts on the first Friday with enough scores and never invents fake scores."),
     dict(name="AI Rank Agent", ai_rank_agent=True, earnings=None, group="quant",
          rule="Paper only (Dec 13, 2026; hold periods and ranking changed the same day): each week on the last session's close, "
-              "the self-learning ranking agent's top 10 by fill-adjusted expected return from each pick's own entry "
+              "the self-learning ranking agent's top 10 by fill-adjusted expected return per hold day from each pick's own entry, "
+              "skipping the most volatile 20% of stocks (63-day volatility) "
               "(do-not-buy and bad-data stocks excluded) are the candidates for a 10-slot book (1/10 of the account per "
               "slot, a stock already held is skipped, free slots buy while cash lasts). Each pick is bought on the next "
               "session in its own entry style (next open; a pullback limit or breakout stop fills only if the day's range "

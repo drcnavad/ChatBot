@@ -30,7 +30,8 @@ All refuse while run_all.py / pipeline_watchdog.py runs (--force overrides). Thr
   ENTRY = model return + the stock's own historical edge of the style over buying the open on the same days (style_edge, shrunk
   by n / (n + 60)). expected_exit_price = entry_price x (1 + expected_return + 0.2%). fill_prob = historical fill rate of the
   order (1.0 for market). Best horizon = highest (fill_prob x return from entry) per day among horizons where the stock's own
-  out-of-sample record was profitable (>= 60 samples). THE SORT KEY is rank_score = fill_prob x expected_return from the entry (Dec 13, 2026), so a limit order that often does not
+  out-of-sample record was profitable (>= 60 samples). THE SORT KEY is rank_score = fill_prob x expected_return from the entry PER HOLD DAY (Dec 13, 2026; config.RANK_PER_DAY), and the most volatile
+  20% of that day's stocks by 63-day volatility (config.VOL_EXCLUDE_FRAC / VOL_EXCLUDE_COL, column vol_excluded) are ranked below all others, so a limit order that often does not
   fill ranks below a market buy with the same return. risk_adj_score (rank_score per unit of volatility x sqrt(h)) is only an
   information column: the walk-forward test showed that sorting by it gave away most of the edge. expected_return_open keeps the raw model
   number (what the journal scores against actual next-open returns). Output data/rankings/<last bar date>.csv

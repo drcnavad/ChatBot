@@ -15,9 +15,12 @@ import pandas as pd
 from rank_agent import config as C
 from rank_agent import forward as FW
 
-VARIANTS = {"rank_score": "Production: sort by fill probability x expected return from entry",
-            "per_day": "Variant: same score per hold day",
-            "risk_adj": "Variant: old risk-adjusted score (per unit of volatility x sqrt h)"}
+VARIANTS = {"production": dict(label="Production (live): per-day sort, drop the top 20% by 63-day volatility", key="per_day", vol_col="vol_63", vol_drop=0.20),
+            "rank_score": dict(label="Previous production (c5da6b5): fill x return from entry, no volatility filter", key="rank_score", vol_drop=0.0),
+            "per_day": dict(label="(a) Same score per hold day", key="per_day"),
+            "pd_v63_33": dict(label="(b2) Per day, drop top 33% by 63-day volatility", key="per_day", vol_col="vol_63", vol_drop=0.33),
+            "pd_v21_33": dict(label="(c) Per day, drop top 33% by 21-day volatility", key="per_day", vol_col="vol_21", vol_drop=0.33),
+            "risk_adj": dict(label="Old risk-adjusted score (per unit of volatility x sqrt h)", key="risk_adj")}
 
 
 def _curve_stats(v):
@@ -72,8 +75,9 @@ def run(df, oos, W, by_year=None, start=None, say=print):
     syms = sorted(set(df.index.get_level_values("Symbol")) - excl)
     res = {"variants": {}, "start": str(start.date()), "end": str(dates[-1].date())}
     curves = {}
-    for key, label in VARIANTS.items():
-        picks = FW.reconstruct_picks(days, df, W, oos, by_year, excl=excl, key=key)
+    for key, spec in VARIANTS.items():
+        label = spec["label"]
+        picks = FW.reconstruct_picks(days, df, W, oos, by_year, excl=excl, key=spec["key"], vol_col=spec.get("vol_col", "vol_63"), vol_drop=spec.get("vol_drop", 0.0))
         vals, _, trades = FW.simulate(px=px, start=start, end=dates[-1], picks=picks)
         v = vals.set_index("Date")["Value"]
         tr = pd.DataFrame(trades)
@@ -100,9 +104,9 @@ def run(df, oos, W, by_year=None, start=None, say=print):
         st["avg_excess_vs_universe"] = float(np.mean(ex)) if ex else np.nan
         st["share_beating_universe"] = float(np.mean(np.array(ex) > 0)) if ex else np.nan
         res["variants"][key] = st
-        if key == "rank_score":
+        if key == "production":
             res["trades"] = tr
-    v0 = curves["rank_score"]
+    v0 = curves["production"]
     uni = universe_curve(px, syms, days, v0.index[0], v0.index[-1])
     q = px["Close"]["QQQ"]
     q = q[(q.index >= v0.index[0]) & (q.index <= v0.index[-1])]

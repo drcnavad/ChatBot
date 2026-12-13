@@ -56,13 +56,17 @@ def _stats_for(by_year, year):
     return by_year[max(ys)] if ys else {}
 
 
-def reconstruct_picks(days, df, W, oos, by_year, excl=(), key="rank_score", top=10):
+def reconstruct_picks(days, df, W, oos, by_year, excl=(), key=None, top=10, vol_col=None, vol_drop=None):
     """Top-10 candidates for each decision day in days, rebuilt from out-of-sample predictions exactly the way rank.daily builds
     them (expected return per horizon = predicted excess + trailing universe drift; entry plan and best horizon from
     rank.entry_plan / rank.best_horizon with the stats known at that time; sorted by rank_score).
-    key: "rank_score" (production), "per_day" (rank_score / hold days) or "risk_adj" (the old per-volatility score)."""
+    key: "rank_score" (fill x return from entry), "per_day" (rank_score / hold days) or "risk_adj" (the old per-volatility score).
+    vol_drop: drop the most volatile fraction of that day's stocks (by vol_col, measured on that day only) before taking the top."""
     from rank_agent import model as Mdl
     from rank_agent import rank as R
+    key = key or ("per_day" if C.RANK_PER_DAY else "rank_score")
+    vol_col = vol_col or C.VOL_EXCLUDE_COL
+    vol_drop = C.VOL_EXCLUDE_FRAC if vol_drop is None else vol_drop
     d = df.join(oos, how="inner")
     drift = {h: Mdl.drift_series(df, h) for h in C.HORIZONS}
     out = {}
@@ -93,10 +97,13 @@ def reconstruct_picks(days, df, W, oos, by_year, excl=(), key="rank_score", top=
                 sc = sc / (max(float(r["vol_21"]), 0.01) * np.sqrt(h))
             rows.append({"symbol": s, "rank_score": sc, "best_horizon": h, "close": close, "atr": atr, "high": float(hi[s]),
                          "entry_style": p["entry_style"], "exit_style": p["exit_style"], "entry_price": p["entry_price"],
-                         "expected_return": p["er_entry"], "fill_prob": p["fill_prob"]})
+                         "expected_return": p["er_entry"], "fill_prob": p["fill_prob"], "vol": float(r[vol_col])})
         if not rows:
             continue
-        rr = pd.DataFrame(rows).sort_values("rank_score", ascending=False).head(top).reset_index(drop=True)
+        rr = pd.DataFrame(rows)
+        if vol_drop > 0:
+            rr = rr[rr["vol"] <= rr["vol"].quantile(1 - vol_drop)]
+        rr = rr.sort_values("rank_score", ascending=False).head(top).reset_index(drop=True)
         rr["rank"] = np.arange(1, len(rr) + 1)
         out[pd.Timestamp(day)] = rr
     return out
