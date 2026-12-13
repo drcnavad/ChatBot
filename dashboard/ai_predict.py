@@ -48,6 +48,9 @@ def render_ai_predict():
         nxt = next_sessions(pd.Timestamp(R["as_of"].iloc[0]), 11)
         R["entry_date"] = str(nxt[0].date())
         R["sell_date"] = [str(nxt[int(h) - 1].date()) for h in R["best_horizon"]]
+    for col, default in (("fill_prob", 1.0), ("expected_exit_price", float("nan")), ("target_pct", float("nan")), ("stop_pct", float("nan"))):
+        if col not in R:           # ranking written before the Dec 13 entry-price fix
+            R[col] = default
     import sector_mapping as _sm      # live do-not-buy list + the agent's bad-data exclusions: never shown as picks
     from rank_agent import config as _C
     drop = set(_sm.do_not_buy) | set(_C.BAD_DATA_EXCLUDE)
@@ -57,18 +60,26 @@ def render_ai_predict():
     st.markdown("#### Top 10 buyable")
     st.caption("The agent's 10 highest-ranked stocks. Do-not-buy stocks and stocks with bad price data are excluded from "
                "the ranking. Buy on the entry day (next trading session); planned sell = close after the best hold period. "
-               "Research only: the agent does not trade and the live Friday strategy is unchanged.")
+               "Entry = the price the plan buys at (next open is estimated by the last close); Exp. return and Expected sell "
+               "price both come from that entry, net of 0.2% costs. Fill chance = how often that entry order filled in past "
+               "model-positive signals (a pullback / breakout order may not fill; the rank counts an unfilled order as 0). "
+               "Target and stop are capped per hold period (see Full ranking note). Research only: the agent does not "
+               "trade and the live Friday strategy is unchanged.")
     B = R.head(10)
     money = lambda v: "" + chr(36) + format(v, ",.2f")
+    STYLE = {"market": "Next open", "pullback": "Pullback limit", "breakout": "Breakout stop"}
+    EXIT = {"time": "Time exit", "target_stop": "Target/stop, else time"}
+    pct = lambda frac: (frac * 100).map("{:+.1f}%".format)
     st.dataframe(pd.DataFrame({
         "Rank": B["rank"], "Symbol": B["symbol"], "Best hold": B["horizon_name"],
-        "Entry day": B["entry_date"],
-        "Entry": B["entry_style"].map({"market": "Next open", "pullback": "Pullback limit", "breakout": "Breakout stop"})
-        + " " + B["entry_price"].map(money),
-        "Planned sell": B["sell_date"], "Target": B["target"].map(money),
-        "Stop": B["stop"].map(money), "Exit rule": B["exit_style"].map({"time": "Time exit", "target_stop": "Target/stop, else time"}),
-        "Win prob %": (B["win_prob"] * 100).round(1), "Exp. return %": (B["expected_return"] * 100).round(2),
-        "Confidence": B["confidence"]}), hide_index=True, width='stretch')
+        "Entry day": B["entry_date"], "Entry style": B["entry_style"].map(STYLE), "Entry price": B["entry_price"].map(money),
+        "Fill chance %": (B["fill_prob"] * 100).round(0),
+        "Planned sell": B["sell_date"], "Expected sell price": B["expected_exit_price"].map(money),
+        "Exp. return % (from entry)": (B["expected_return"] * 100).round(2),
+        "Target": B["target"].map(money) + " (" + pct(B["target_pct"]) + ")",
+        "Stop": B["stop"].map(money) + " (-" + (B["stop_pct"] * 100).map("{:.1f}%".format) + ")",
+        "Exit rule": B["exit_style"].map(EXIT),
+        "Win prob %": (B["win_prob"] * 100).round(1), "Confidence": B["confidence"]}), hide_index=True, width='stretch')
     if excluded_now:
         st.caption("Excluded from this ranking (do-not-buy or bad data): " + ", ".join(excluded_now))
     st.markdown("#### Full ranking")
@@ -77,13 +88,19 @@ def render_ai_predict():
     c2.metric("Stocks ranked", len(R))
     c3.metric("Model", cur.get("id", "?"), help=cur.get("reason", ""))
     c4.metric("Scored predictions", tr.get("scored", 0))
+    tc = " / ".join(f"+{_C.target_cap(h) * 100:g}%" for h in _C.HORIZONS)
+    sc = " / ".join(f"-{_C.stop_cap(h) * 100:g}%" for h in _C.HORIZONS)
+    st.caption(f"Target / stop = robust ATR (median daily range) x sqrt(hold days), capped per hold period: target at most {tc} "
+               f"and stop at most {sc} for 1 / 2 / 5 / 10-day holds, and never below {_C.BAND_FLOOR * 100:g}% of the cap. "
+               "Rank = fill chance x expected return from the entry price, per unit of volatility.")
     T = R.merge(_past(j), on="symbol", how="left")
     view = pd.DataFrame({
         "Rank": T["rank"], "Symbol": T["symbol"], "Best hold": T["horizon_name"],
-        "Entry": T["entry_style"].map({"market": "Next open", "pullback": "Pullback limit", "breakout": "Breakout stop"})
-        + " $" + T["entry_price"].map("{:,.2f}".format),
-        "Target $": T["target"], "Stop $": T["stop"], "Exit": T["exit_style"].map({"time": "Time exit", "target_stop": "Target/stop, else time"}),
-        "Win prob %": (T["win_prob"] * 100).round(1), "Exp. return %": (T["expected_return"] * 100).round(2),
+        "Entry": T["entry_style"].map(STYLE) + " $" + T["entry_price"].map("{:,.2f}".format),
+        "Fill chance %": (T["fill_prob"] * 100).round(0),
+        "Expected sell $": T["expected_exit_price"], "Exp. return % (from entry)": (T["expected_return"] * 100).round(2),
+        "Target $": T["target"], "Stop $": T["stop"], "Exit": T["exit_style"].map(EXIT),
+        "Win prob %": (T["win_prob"] * 100).round(1),
         "Confidence": T["confidence"], "Past preds": T["Past preds"].fillna(0).astype(int),
         "Past win %": T["Past win %"].round(1), "Past avg P/L %": T["Past avg P/L %"].round(2),
         "Entry day": T["entry_date"], "Planned sell": T["sell_date"],

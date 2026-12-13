@@ -84,6 +84,25 @@ need = {"rank", "symbol", "best_horizon", "win_prob", "expected_return", "entry_
 check("ranking columns", need <= set(R.columns), str(need - set(R.columns)))
 check("best horizon is one of 1/2/5/10", set(R["best_horizon"]) <= set(C.HORIZONS))
 check("target above entry above stop", ((R["target"] > R["entry_price"]) & (R["entry_price"] > R["stop"])).all())
+check("expected sell price follows from the plan's own entry price and return",
+      np.allclose(R["expected_exit_price"], R["entry_price"] * (1 + R["expected_return"] + C.ROUND_TRIP), rtol=2e-3, atol=0.011))
+check("fill probability is a probability; market entries always fill",
+      R["fill_prob"].between(0, 1).all() and (R.loc[R["entry_style"] == "market", "fill_prob"] == 1).all())
+tcap = R["best_horizon"].map(C.target_cap)
+scap = R["best_horizon"].map(C.stop_cap)
+check("target / stop distances are within the per-horizon caps and floors",
+      ((R["target_pct"] <= tcap + 1e-4) & (R["target_pct"] >= C.BAND_FLOOR * tcap - 1e-4)
+       & (R["stop_pct"] <= scap + 1e-4) & (R["stop_pct"] >= C.BAND_FLOOR * scap - 1e-4)).all())
+tp_, sp_ = O.band_pcts(np.array([0.001, 0.02, 0.5]), 10)
+check("band_pcts: floor for calm stocks, cap for wild ones",
+      np.isclose(tp_[0], C.BAND_FLOOR * C.target_cap(10)) and np.isclose(tp_[2], C.target_cap(10))
+      and np.isclose(sp_[0], C.BAND_FLOOR * C.stop_cap(10)) and np.isclose(sp_[2], C.stop_cap(10)))
+Wg = {k: v.copy() for k, v in W.items()}
+Wg["High"].loc[dates[600], SYMS[0]] *= 1.8          # one wild bar must not move the robust ATR much
+fg = F.build_features(Wg, fund, earn, symbols=SYMS)
+a0, a1 = full.loc[(dates[605], SYMS[0])], fg.loc[(dates[605], SYMS[0])]
+check("robust ATR ignores a single wild bar (plain ATR does not)", a1["atr_r"] <= a0["atr_r"] * 1.2 and a1["atr"] > a0["atr"] * 1.5,
+      f"{a0['atr_r']:.3f} -> {a1['atr_r']:.3f}, atr {a0['atr']:.3f} -> {a1['atr']:.3f}")
 check("ranking file written", (C.RANKINGS_DIR / f"{ds[-1].date()}.csv").exists())
 
 # 3. journal scoring: a prediction is scored only once its horizon has elapsed, with the right return

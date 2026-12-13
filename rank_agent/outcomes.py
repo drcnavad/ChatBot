@@ -7,7 +7,18 @@ from rank_agent import config as C
 
 ENTRY_STYLES = {"market": "Buy next open", "pullback": "Limit at close - 0.5 ATR (pullback)",
                 "breakout": "Buy stop above today's high (breakout)"}
-EXIT_STYLES = {"time": "Sell at close after the hold period", "target_stop": "Target / stop (1.5 / 1.0 ATR x sqrt(h)), else time"}
+EXIT_STYLES = {"time": "Sell at close after the hold period",
+               "target_stop": "Target / stop (robust ATR x sqrt(h), capped per horizon), else time"}
+
+
+def band_pcts(atrp, h):
+    """(target %, stop %) distance from the entry price for hold period h: robust-ATR formula, floored and capped per
+    horizon (config.TARGET_CAP / STOP_CAP). atrp = robust ATR / close; scalar or array. Shared by rank, the style
+    simulation below and forward.py so every number uses the same levels."""
+    tc, sc = C.target_cap(h), C.stop_cap(h)
+    t = np.clip(C.TARGET_ATR * atrp * np.sqrt(h), C.BAND_FLOOR * tc, tc)
+    s = np.clip(C.STOP_ATR * atrp * np.sqrt(h), C.BAND_FLOOR * sc, sc)
+    return t, s
 
 
 def fwd_max(x, h):
@@ -41,7 +52,7 @@ def style_returns(W, symbols, h, entry_style, exit_style):
     idx = W["Close"].index
     prev = np.vstack([np.full((1, Cl.shape[1]), np.nan), Cl[:-1]])
     tr = np.nanmax(np.stack([H - L, np.abs(H - prev), np.abs(L - prev)]), axis=0)
-    atr = pd.DataFrame(tr).rolling(14).mean().to_numpy()
+    atr = pd.DataFrame(tr).rolling(C.ATR_WINDOW).median().to_numpy()   # robust ATR (median true range)
     T = Cl.shape[0]
 
     def sh(a, k):  # a[t+k]
@@ -61,8 +72,9 @@ def style_returns(W, symbols, h, entry_style, exit_style):
     exit_px = sh(Cl, h)
     if exit_style == "target_stop":
         atrp = atr / Cl
-        tgt = px * (1 + C.TARGET_ATR * atrp * np.sqrt(h))
-        stp = px * (1 - C.STOP_ATR * atrp * np.sqrt(h))
+        tp, sp = band_pcts(atrp, h)
+        tgt = px * (1 + tp)
+        stp = px * (1 - sp)
         done = np.zeros_like(px, dtype=bool)
         res = np.full_like(px, np.nan)
         for j in range(1, h + 1):

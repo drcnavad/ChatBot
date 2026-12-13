@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from rank_agent import config as C
+from rank_agent import outcomes as O
 
 NAME = "AI Rank Agent"
 COST = C.COST_SIDE
@@ -60,7 +61,7 @@ def _reconstructed(start, end):
             (_, h, er) = best
             sc = er / (max(float(r["vol_21"]), 0.01) * np.sqrt(h))
             ss = st.get((s, h))
-            rows.append({"symbol": s, "score": sc, "best_horizon": h, "close": float(r["close"]), "atr": float(r["atr"]),
+            rows.append({"symbol": s, "score": sc, "best_horizon": h, "close": float(r["close"]), "atr": float(r["atr_r"]),
                          "entry_style": ss.entry_style if ss is not None else "market",
                          "exit_style": ss.exit_style if ss is not None else "time"})
         rr = pd.DataFrame(rows).sort_values("score", ascending=False).head(10).reset_index(drop=True)
@@ -135,9 +136,10 @@ def simulate(bars, start, end=None):
                 shares = spend / (fill * (1 + COST))
                 cash -= shares * fill * (1 + COST)
                 atrp = atr / ref if ref > 0 else 0.02
+                tp_, sp_ = O.band_pcts(atrp, h)               # same capped robust-ATR levels as rank.py / the style simulation
                 pid = f"{t.date()}:{s}"
                 pos[pid] = {"sym": s, "shares": shares, "entry": fill, "cost": shares * fill * (1 + COST), "exit_i": exit_i,
-                            "target": fill * (1 + C.TARGET_ATR * atrp * np.sqrt(h)), "stop": fill * (1 - C.STOP_ATR * atrp * np.sqrt(h)),
+                            "target": fill * (1 + tp_), "stop": fill * (1 - sp_),
                             "exit_style": getattr(row, "exit_style", "time"), "decided": t, "h": h, "source": src.get(t)}
                 trades.append({"decided": str(t.date()), "symbol": s, "entry_date": str(d.date()), "entry": fill, "h": h})
         # 3) intraday target / stop, then time exit at the close
@@ -181,7 +183,7 @@ def _atr(px, s, t, n=14):
     h, l, c = px["High"][s].loc[:t], px["Low"][s].loc[:t], px["Close"][s].loc[:t]
     pc = c.shift(1)
     tr = pd.concat([h - l, (h - pc).abs(), (l - pc).abs()], axis=1).max(axis=1)
-    v = tr.rolling(n).mean().iloc[-1]
+    v = tr.rolling(C.ATR_WINDOW).median().iloc[-1]       # robust ATR, same as the ranking
     return float(v) if np.isfinite(v) else float(c.iloc[-1]) * 0.02
 
 

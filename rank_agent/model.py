@@ -144,6 +144,7 @@ def stock_stats(df, oos, W, syms):
         gp = pos.groupby(level="Symbol")
         st = pd.DataFrame({"n": g.size(), "n_pos": gp.size(), "hit_pos": gp[f"win_{h}"].mean(),
                            "ret_pos": gp[f"ret_{h}"].mean(), "ic": ic}).fillna({"n_pos": 0})
+        mret = pos[f"ret_{h}"]                      # the model's own label: buy next open, sell close after h
         best_style = {}
         for sym in st.index:
             ix = pos.xs(sym, level="Symbol", drop_level=False).index if sym in pos.index.get_level_values("Symbol") else []
@@ -152,14 +153,19 @@ def stock_stats(df, oos, W, syms):
                 if hh != h or len(ix) == 0:
                     continue
                 v = sr.reindex(ix).dropna()
-                if len(v) >= 30:
-                    cand.append((v.mean(), en, ex, len(v), (v > 0).mean()))
-            best_style[sym] = max(cand) if cand else (np.nan, "market", "time", 0, np.nan)
+                fill = len(v) / len(ix)
+                if len(v) >= 30 and fill >= C.MIN_FILL:
+                    edge = float((v - mret.reindex(v.index)).mean())    # vs buying the next open on the same filled days
+                    # pick by return per model-positive signal (an unfilled order earns 0), not only when filled
+                    cand.append((fill * float(v.mean()), en, ex, len(v), float((v > 0).mean()), float(v.mean()), fill, edge))
+            best_style[sym] = max(cand) if cand else (np.nan, "market", "time", 0, np.nan, np.nan, 1.0, 0.0)
         st["entry_style"] = [best_style[s][1] for s in st.index]
         st["exit_style"] = [best_style[s][2] for s in st.index]
-        st["style_ret"] = [best_style[s][0] for s in st.index]
-        st["style_n"] = [best_style[s][3] for s in st.index]
+        st["style_ret"] = [best_style[s][5] for s in st.index]       # mean net return when filled
+        st["style_n"] = [best_style[s][3] for s in st.index]         # filled trades behind it
         st["style_hit"] = [best_style[s][4] for s in st.index]
+        st["style_fill"] = [best_style[s][6] for s in st.index]      # share of signals where the order filled
+        st["style_edge"] = [best_style[s][7] for s in st.index]      # style return minus next-open return, same days
         st["horizon"] = h
         rows.append(st.reset_index().rename(columns={"index": "Symbol"}))
     return pd.concat(rows, ignore_index=True)

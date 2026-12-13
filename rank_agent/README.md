@@ -16,12 +16,23 @@ All refuse while run_all.py / pipeline_watchdog.py runs (--force overrides). Thr
   BB bounce), market regime (QQQ vs 200-day, breadth), fundamentals (TTM margin/growth/earnings yield/ROE ranks, used only
   60 days after quarter end) and earnings timing (reports strictly before t).
 - Labels (outcomes.py): enter next open, exit close after 1/2/5/10 sessions, minus 0.1%/side; win, excess vs universe, MFE/MAE;
-  entry styles (next open, pullback limit close-0.5 ATR, breakout stop above the high) x exits (time, target 1.5 / stop 1.0
-  ATR x sqrt(h)).
+  entry styles (next open, pullback limit close - 0.5 robust ATR, breakout stop above the high) x exits (time, target / stop).
+  Robust ATR = 20-day MEDIAN true range (one earnings gap does not inflate it). Target / stop distance = 1.5 / 1.0 robust
+  ATR x sqrt(h), floored at 40% and CAPPED per hold period (config.TARGET_CAP +3 / +5 / +8.5 / +12.5%, STOP_CAP -3 / -4.5 /
+  -7 / -10% for 1 / 2 / 5 / 10 days; caps = universe 90th pct of MFE / ~15th pct of MAE). outcomes.band_pcts is the single
+  place the levels are computed (rank.py, the style simulation and forward.py all call it).
 - Model (model.py): sklearn HistGradientBoosting per horizon (regressor = excess return, classifier = win probability);
   walk-forward expanding window, yearly retrain, h+1 session embargo.
-- Ranking (rank.py): best horizon = highest expected net return per day among horizons where the stock's own out-of-sample
-  record was profitable (>= 60 samples); rank by expected return / (volatility x sqrt(h)). Output data/rankings/<last bar date>.csv.
+- Ranking (rank.py): the model's expected return is for "buy the next open, sell the close after h". The next open is unknown,
+  so the last close stands in for it. Each stock's entry style comes from stock_stats (best fill-adjusted return per signal over
+  the model-positive OOS days; an unfilled order counts as 0; the style must fill >= 30% of the time). Expected return FROM THAT
+  ENTRY = model return + the stock's own historical edge of the style over buying the open on the same days (style_edge, shrunk
+  by n / (n + 60)). expected_exit_price = entry_price x (1 + expected_return + 0.2%). fill_prob = historical fill rate of the
+  order (1.0 for market). Best horizon = highest (fill_prob x return from entry) per day among horizons where the stock's own
+  out-of-sample record was profitable (>= 60 samples). Rank = fill_prob x expected_return / (volatility x sqrt(h)), so a limit
+  order that often does not fill ranks below a market buy with the same return. expected_return_open keeps the raw model
+  number (what the journal scores against actual next-open returns). Output data/rankings/<last bar date>.csv
+  (columns incl. entry_price, expected_exit_price, expected_return, fill_prob, target, target_pct, stop, stop_pct).
 - Learning loop: data/journal.csv (every prediction, all horizons) -> journal.score fills actual returns when the horizon ends
   -> data/track_record.json (hit rate, calibration, realized EV by horizon and rank bucket). train tests 4 feature sets on the
   last 126 sessions and promotes a challenger only if it beats the current set by 0.002; registry.json keeps every model;

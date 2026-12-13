@@ -58,16 +58,37 @@ def reasons(reg, feats, X, k=3):
     return out
 
 
-def best_horizon(row, stats):
-    """Best horizon by expected net return per day among horizons where this stock's OOS record (model positive) made
-    money with >= MIN_STOCK_SAMPLES samples; otherwise among all horizons (flagged)."""
+def entry_plan(sym, h, close, high, atr, er_open, stats):
+    """Entry style, entry price and the expected return FROM THAT ENTRY for one stock and hold period.
+    er_open = the model's expected net return for 'buy the next open, sell the close after h sessions' (what it was trained on;
+    the next open is not known yet, so the last close stands in for it). A pullback / breakout order buys at a different
+    price, so its return = er_open + the stock's own historical edge of that style over buying the open on the SAME days
+    (shrunk by n / (n + EDGE_SHRINK)); the expected sell price follows from that return, and fill_prob is how often the
+    order actually filled on the model's past positive signals."""
+    s = stats.get((sym, h), {})
+    en, ex = s.get("entry_style"), s.get("exit_style")
+    if not isinstance(en, str):
+        en, ex = "market", "time"
+    n = float(s.get("style_n", 0) or 0)
+    fill, edge = s.get("style_fill", np.nan), s.get("style_edge", np.nan)
+    fill = 1.0 if (en == "market" or pd.isna(fill)) else float(fill)
+    edge = 0.0 if pd.isna(edge) else float(edge) * n / (n + C.EDGE_SHRINK)
+    px = {"market": close, "pullback": close - C.PULLBACK_ATR * atr, "breakout": high}[en]
+    er = er_open + edge
+    return {"entry_style": en, "exit_style": ex, "entry_price": px, "er_entry": er, "fill_prob": fill,
+            "plan_ret": fill * er}                  # expected return per signal: an unfilled order earns 0
+
+
+def best_horizon(plans, sym, stats):
+    """Best horizon by expected return per day, from each horizon's own entry (x fill probability), among horizons where this
+    stock's OOS record (model positive) made money with >= MIN_STOCK_SAMPLES samples; otherwise among all (flagged)."""
     ok = []
     for h in C.HORIZONS:
-        s = stats.get((row.name, h))
+        s = stats.get((sym, h))
         if s is not None and s["n_pos"] >= C.MIN_STOCK_SAMPLES and s["ret_pos"] > 0:
             ok.append(h)
     pool = ok or list(C.HORIZONS)
-    h = max(pool, key=lambda hh: row[f"exp_ret_{hh}"] / hh)
+    h = max(pool, key=lambda hh: plans[hh]["plan_ret"] / hh)
     return h, bool(ok)
 
 
@@ -91,17 +112,16 @@ def daily(as_of=None, write=True, W=None, fund=None, earn=None, entry=None, bund
         st = {(r.Symbol, int(r.horizon)): r._asdict() for r in s.itertuples(index=False)}
     rows = []
     for sym, r in P.iterrows():
-        h, qualified = best_horizon(r, st)
         x = X.loc[sym]
-        s = st.get((sym, h), {})
-        en, ex = s.get("entry_style", "market"), s.get("exit_style", "time")
-        if not isinstance(en, str):
-            en, ex = "market", "time"
-        close, atr = float(x["close"]), float(x["atr"])
+        close, atr = float(x["close"]), float(x["atr_r"])          # robust ATR (median true range)
         high = float(W["High"].loc[d, sym])
-        entry_px = {"market": close, "pullback": close - C.PULLBACK_ATR * atr, "breakout": high}[en]
-        atrp = atr / close
-        er, wp = float(r[f"exp_ret_{h}"]), float(r[f"win_prob_{h}"])
+        plans = {hh: entry_plan(sym, hh, close, high, atr, float(r[f"exp_ret_{hh}"]), st) for hh in C.HORIZONS}
+        h, qualified = best_horizon(plans, sym, st)
+        pl, s = plans[h], st.get((sym, h), {})
+        en, ex, entry_px, er, fill = pl["entry_style"], pl["exit_style"], pl["entry_price"], pl["er_entry"], pl["fill_prob"]
+        exit_px = entry_px * (1 + er + C.ROUND_TRIP)                # expected sell price (the return above is net of 0.2% costs)
+        tp, sp = O.band_pcts(atr / close, h)
+        wp = float(r[f"win_prob_{h}"])
         n_pos, hit = s.get("n_pos", 0) or 0, s.get("hit_pos", np.nan)
         if wp >= 0.55 and qualified and n_pos >= 100 and (hit or 0) >= 0.55:
             conf = "High"
@@ -110,10 +130,14 @@ def daily(as_of=None, write=True, W=None, fund=None, earn=None, entry=None, bund
         else:
             conf = "Medium"
         rows.append({"symbol": sym, "best_horizon": h, "horizon_name": C.HORIZON_NAMES[h], "win_prob": round(wp, 4),
-                     "expected_return": round(er, 5), "risk_adj_score": er / (max(float(x["vol_21"]), 0.01) * np.sqrt(h)),   # 1%/day vol floor: pinned (deal) stocks do not top the list
+                     "expected_return": round(er, 5), "fill_prob": round(fill, 3),
+                     "expected_return_open": round(float(r[f"exp_ret_{h}"]), 5),
+                     # rank on the expected return of the plan per signal (fill probability x return from the plan's own entry)
+                     "risk_adj_score": pl["plan_ret"] / (max(float(x["vol_21"]), 0.01) * np.sqrt(h)),   # 1%/day vol floor: pinned (deal) stocks do not top the list
                      "close": round(close, 2), "entry_style": en, "entry_price": round(entry_px, 2),
-                     "exit_style": ex, "target": round(entry_px * (1 + C.TARGET_ATR * atrp * np.sqrt(h)), 2),
-                     "stop": round(entry_px * (1 - C.STOP_ATR * atrp * np.sqrt(h)), 2), "exit_after_sessions": h,
+                     "expected_exit_price": round(exit_px, 2),
+                     "exit_style": ex, "target": round(entry_px * (1 + tp), 2), "target_pct": round(float(tp), 4),
+                     "stop": round(entry_px * (1 - sp), 2), "stop_pct": round(float(sp), 4), "exit_after_sessions": h,
                      "confidence": conf, "stock_oos_hit": None if pd.isna(hit) else round(float(hit), 3),
                      "stock_oos_n": int(n_pos), **{f"exp_ret_{hh}": round(float(r[f"exp_ret_{hh}"]), 5) for hh in C.HORIZONS},
                      **{f"win_prob_{hh}": round(float(r[f"win_prob_{hh}"]), 4) for hh in C.HORIZONS}})

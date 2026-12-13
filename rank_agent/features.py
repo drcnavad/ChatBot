@@ -67,6 +67,7 @@ def build_features(W, fund=None, earn=None, symbols=None):
     prev = c.shift(1)
     tr = pd.concat([(H[syms] - L[syms]), (H[syms] - prev).abs(), (L[syms] - prev).abs()]).groupby(level=0).max()
     atr = tr.reindex(c.index).rolling(14).mean()
+    atr_r = tr.reindex(c.index).rolling(C.ATR_WINDOW).median()     # robust ATR for entry / target / stop levels
     f["atr_pct"] = atr / c
     f["off_high_252"] = c / H[syms].rolling(252, min_periods=126).max() - 1
     f["off_low_252"] = c / L[syms].rolling(252, min_periods=126).min() - 1
@@ -105,6 +106,7 @@ def build_features(W, fund=None, earn=None, symbols=None):
     out = pd.DataFrame({k: v.reindex(columns=syms).stack(future_stack=True) for k, v in f.items()})
     out["close"] = c.stack(future_stack=True)
     out["atr"] = atr.stack(future_stack=True)
+    out["atr_r"] = atr_r.stack(future_stack=True)
     out["eligible"] = elig.stack(future_stack=True).astype(bool)
     out.index.names = ["Date", "Symbol"]
     out = out[out["close"].notna()]

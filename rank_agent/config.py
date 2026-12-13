@@ -34,8 +34,40 @@ TOP_N = 10
 RETRAIN_EVERY_DAYS = 7                        # 'run' retrains when the current model is this old
 KEEP_MODELS = 4                               # model files kept on disk (registry keeps every entry)
 N_THREADS = int(os.environ.get("RANK_AGENT_THREADS", "4"))   # don't hog the Mac mini
-TARGET_ATR, STOP_ATR = 1.5, 1.0               # target / stop distance in ATRs x sqrt(horizon)
-PULLBACK_ATR = 0.5                            # pullback limit = close - 0.5 ATR
+# Robust ATR = rolling MEDIAN true range (ATR_WINDOW days): one gap/earnings day no longer inflates the bands.
+# Target / stop distance = ATR multiple x sqrt(horizon), CAPPED per horizon so a very volatile stock never gets a
+# 40%-away level, and floored at BAND_FLOOR x cap so a very calm stock does not get a hair-trigger level.
+# Caps come from the whole universe's 2019-2026 labels (outcomes.labels mfe_h / mae_h, entry = next open):
+#   target cap ~ 90th percentile of the max gain reached inside the hold (1 trade in 10 gets there):  3.2/4.9/8.5/12.7%
+#   stop cap   ~ 15th percentile of the worst dip inside the hold, rounded out to 3 / 4.5 / 7 / 10% (about 1 trade
+#                in 7 dips past it; the exact 15th percentiles are 2.6 / 3.9 / 6.5 / 9.2%)
+ATR_WINDOW = 20
+TARGET_ATR, STOP_ATR = 1.5, 1.0               # target / stop distance in robust ATRs x sqrt(horizon), before the caps
+TARGET_CAP = {1: 0.03, 2: 0.05, 5: 0.085, 10: 0.125}
+STOP_CAP = {1: 0.03, 2: 0.045, 5: 0.07, 10: 0.10}
+
+
+def _cap(table, h):
+    """Cap for any hold period h: the table value, else scaled by sqrt(h) from the nearest listed horizon at or below h
+    (the caps grow about like sqrt(h): 3.9% x sqrt(h) for targets), so new horizons such as 15 / 20 work without edits."""
+    if h in table:
+        return table[h]
+    base = max((k for k in table if k <= h), default=min(table))
+    return table[base] * (h / base) ** 0.5
+
+
+def target_cap(h):
+    return _cap(TARGET_CAP, h)
+
+
+def stop_cap(h):
+    return _cap(STOP_CAP, h)
+
+
+BAND_FLOOR = 0.4                              # target / stop distance is at least this share of its cap
+PULLBACK_ATR = 0.5                            # pullback limit = close - 0.5 robust ATR
+MIN_FILL = 0.3                                # an entry style must have filled this often on model-positive days
+EDGE_SHRINK = 60                              # entry-style edge is shrunk by n / (n + EDGE_SHRINK)
 RANK_BUCKETS = [(1, 10), (11, 25), (26, 50), (51, 100), (101, 999)]
 
 BUSY_WAIT_STEP_MIN = 5                        # pipeline running: wait and retry instead of skipping the day

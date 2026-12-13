@@ -10,12 +10,13 @@ from rank_agent import outcomes as O
 from rank_agent.log import log
 
 COLS = ["pred_date", "symbol", "horizon", "is_best", "rank", "win_prob", "expected_return", "entry_style", "exit_style",
-        "entry_price", "target", "stop", "model_id", "actual_return", "actual_win", "style_return", "scored_on"]
+        "entry_price", "target", "stop", "model_id", "actual_return", "actual_win", "style_return", "scored_on",
+        "expected_return_entry", "expected_exit_price", "fill_prob"]
 
 
 def load():
     if C.JOURNAL.exists():
-        return pd.read_csv(C.JOURNAL)
+        return pd.read_csv(C.JOURNAL).reindex(columns=COLS)       # older journals lack the newest columns
     return pd.DataFrame(columns=COLS)
 
 
@@ -36,7 +37,10 @@ def record(R):
                          "win_prob": getattr(r, f"win_prob_{h}"), "expected_return": getattr(r, f"exp_ret_{h}"),
                          "entry_style": r.entry_style if best else "market", "exit_style": r.exit_style if best else "time",
                          "entry_price": r.entry_price if best else np.nan, "target": r.target if best else np.nan,
-                         "stop": r.stop if best else np.nan, "model_id": r.model_id})
+                         "stop": r.stop if best else np.nan, "model_id": r.model_id,
+                         "expected_return_entry": r.expected_return if best else np.nan,
+                         "expected_exit_price": r.expected_exit_price if best else np.nan,
+                         "fill_prob": r.fill_prob if best else np.nan})
     new = pd.DataFrame(rows, columns=COLS)
     j = load()
     j = j[j["pred_date"].astype(str) != str(R["as_of"].iloc[0])]
