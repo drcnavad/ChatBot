@@ -127,9 +127,6 @@ def main():
         render_stock(p, ticker, tdata)
     elif page == "Strategy":
         render_strategy_tab(p)
-    elif page == "AI Direction":
-        from dashboard.ai_direction import render_ai_direction   # ai_direction output, read-only
-        render_ai_direction()
     else:
         render_trading_tab(p)
     render_ticker(ticker_box, p)
