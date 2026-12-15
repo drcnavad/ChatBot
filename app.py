@@ -127,9 +127,6 @@ def main():
         render_stock(p, ticker, tdata)
     elif page == "Strategy":
         render_strategy_tab(p)
-    elif page == "AI Predict":
-        from dashboard.ai_predict import render_ai_predict   # rank_agent output, read-only
-        render_ai_predict()
     else:
         render_trading_tab(p)
     render_ticker(ticker_box, p)

@@ -313,23 +313,10 @@ STRATEGIES = [
               "to qualify; equal weight 10% each, cash if fewer than 10. No earnings skip. Skips do_not_buy and manual buy "
               "blocks. Sentiment comes from the Friday support job (factor_history / sentiment_history); the strategy "
               "starts on the first Friday with enough scores and never invents fake scores."),
-    dict(name="AI Rank Agent", ai_rank_agent=True, earnings=None, group="quant",
-         rule="Paper only (Dec 13, 2026; hold periods and ranking changed the same day): each week on the last session's close, "
-              "the self-learning ranking agent's top 10 by fill-adjusted expected return per hold day from each pick's own entry, "
-              "skipping the most volatile 20% of stocks (63-day volatility) "
-              "(do-not-buy and bad-data stocks excluded) are the candidates for a 10-slot book (1/10 of the account per "
-              "slot, a stock already held is skipped, free slots buy while cash lasts). Each pick is bought on the next "
-              "session in its own entry style (next open; a pullback limit or breakout stop fills only if the day's range "
-              "reaches it, else it is skipped) and sold at the close of its best hold period (5, 10, 15 or 20 sessions) or "
-              "earlier at its capped target / stop when that is its exit style. Days before the agent's first saved ranking "
-              "are rebuilt from its walk-forward out-of-sample predictions with point-in-time stock stats. Never places "
-              "orders; the live strategy is unchanged."),
 ]
 
 def _common_rules(c):
     """The limits a line inherits from strategy_targets / be.winner_targets, said once (appended to its rule)."""
-    if c.get("ai_rank_agent"):
-        return ""
     if c.get("combo"):
         return "" if c["name"].startswith("Live") or c["name"] == LIVE else " do_not_buy stocks are never held."
     if c.get("blend"):
@@ -878,19 +865,6 @@ def strategy_targets(cfg, inp):
     """Daily live target weights of one STRATEGIES entry (Date x Symbol). Ranked ones go through the engine's own selection
     code (be.winner_targets): only overrides are passed, WINNER itself is never changed. A "stop" strategy also leaves its
     open-sale prices in inp["open_sells"][name]."""
-    if cfg.get("ai_rank_agent"):                       # rank_agent paper line: its simulated end-of-day weights
-        w = pd.DataFrame(0.0, index=inp["close"].index, columns=inp["close"].columns)
-        try:
-            from rank_agent import forward as raf
-            _, hh, _ = raf.simulate(db.load_bars(), be.FORWARD_START)
-            if hh:
-                hp = pd.DataFrame(hh).pivot_table(index="Date", columns="Symbol", values="Weight", aggfunc="sum")
-                cc = hp.columns.intersection(w.columns)
-                ii = hp.index.intersection(w.index)
-                w.loc[ii, cc] = hp.loc[ii, cc].fillna(0.0)
-        except Exception as e:
-            print(f"AI Rank Agent weights unavailable ({type(e).__name__}: {e})")
-        return w
     if cfg.get("blend"):                               # two independent halves: the average of their target weights
         a, b = (strategy_targets(next(c for c in STRATEGIES if c["name"] == n), inp) for n in cfg["blend"])
         cols = a.columns.union(b.columns)
@@ -1118,16 +1092,6 @@ def update_strategies(sig=None, facts=None, earnings=None, bench=None, bars=None
                 hold += [{"Date": d, "Strategy": name, "Symbol": k, "Weight": w_, "Shares": s_, "Price": p_,
                           "Cost": c_, "PnL_$": s_ * p_ - c_}
                          for k, (w_, s_, c_, p_) in hd.items()]
-            continue
-        if cfg.get("ai_rank_agent"):                          # rank_agent paper line (Dec 13, 2026): own simulator, replayed
-            try:
-                from rank_agent import forward as raf
-                bars_all = db.load_bars()
-                r_, h_ = raf.line_rows(bars_all, start, todo)
-                rows.extend(r_)
-                hold.extend(h_)
-            except Exception as e:                            # never stops the other paper strategies
-                print(f"AI Rank Agent paper line skipped ({type(e).__name__}: {e})")
             continue
         if cfg.get("combo"):                                  # forward_combos: replayed from its start, new days appended
             import forward_combos as fc

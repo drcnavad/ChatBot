@@ -127,7 +127,7 @@ def _ticker_prices(syms):
                     "d.querySelectorAll(`[data-tc=\"${s}\"]`).forEach(e => { if (e.textContent !== t) e.textContent = t;"
                     " e.className = cls; }); }</script>", height=0)
 
-PAGES = ["Home", "Stock Analysis", "Strategy", "Trading Account", "AI Predict"]
+PAGES = ["Home", "Stock Analysis", "Strategy", "Trading Account"]
 
 def render_top_bar(p):
     ticker = st.container()          # the held-stock strip, filled at the end of the run (render_ticker)
