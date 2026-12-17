@@ -1,7 +1,7 @@
 """The live account as one sleeve - backtest_engine.WINNER["sleeves"] = {"rs_short": 1.0}.
 
-Live from Fri Nov 6, 2026 (Chirag; locked ~12 weeks, to ~Jan 29, 2027): 100% forward_test.py's "Short-term relative
-strength, skip stretched buys" - relative strength over 10/21/63 days (63-day x2 from Nov 6), top 10 equal weight (max 4 per sector), Friday rebalance only (the
+Live from Fri Nov 6, 2026 (Chirag; locked ~12 weeks, to ~Jan 29, 2027; rules changed Dec 17, 2026): 100% forward_test.py's "Short-term relative
+strength, skip stretched buys" - relative strength over 10/21/63 days weighted equally (63-day x2 from Nov 6 to Dec 17), top 10 equal weight (no sector limit from Fri Dec 18; max 4 per sector before), Friday rebalance only (the
 week's last session; no Mon-Thu trades since Nov 4). A stock more than 15% above its 10-day average (20-day until
 Nov 30, 2026) is not newly bought (a held one in the top 10 is kept but not topped up; leftover target weight stays cash;
 held = this ledger). Blocked picks (earnings within

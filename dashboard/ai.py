@@ -284,7 +284,7 @@ def data_block(g):
     book = "n/a" if g.get("held") is None else "yes" if g["held"] else "no"
     rk = g.get("rank")
     L.append(f"LIVE BOOK: held now {book}; live rank {_num(rk, 0)}, top-10 cut {'inside' if rk is not None and rk <= 10 and (g.get('score') or 0) > 0 else 'outside'} "
-             f"(score must also be above 0; max 4 per sector); do_not_buy {'YES' if g.get('do_not_buy') else 'no'}; "
+             f"(score must also be above 0; no sector limit from Dec 18, 2026); do_not_buy {'YES' if g.get('do_not_buy') else 'no'}; "
              f"manual price block {_usd(g['manual_block']) if g.get('manual_block') else 'none'}; dashboard status: {g.get('status') or 'n/a'}")
     if g.get("qqq_above_200") is not None:
         L.append(f"MARKET: QQQ close {_usd(g.get('qqq'))}, its 200-day average {_usd(g.get('qqq_ma200'))}: QQQ is "

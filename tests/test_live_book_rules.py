@@ -26,7 +26,8 @@ def check(ok, what, got=""):
 check(be.MAX_WEIGHT == 0.15 and pt.MAX_ORDER_PCT == 0.15, "MAX_WEIGHT and MAX_ORDER_PCT are 15%")
 check(be.WINNER.get("score") == "rs_short" and be.WINNER.get("n") == 10 and be.WINNER.get("calendar") == "weekly",
       "WINNER is live short-term RS, n=10, weekly", be.WINNER.get("score"))
-check(be.RS_SHORT_WINDOWS == (10, 21, 63, 63), "RS_SHORT_WINDOWS = 10/21/63/63")
+check(be.RS_SHORT_WINDOWS == (10, 21, 63), "RS_SHORT_WINDOWS = 10/21/63 equal (Dec 17, 2026)")
+check(be.WINNER.get("sector_cap") == 1.0, "WINNER sector_cap = 1.0: no sector limit (Dec 17, 2026)")
 
 # --- sector cap on swapped-in names (fake tickers have no sector: unique per symbol unless we assign) ---
 # Five healthcare names plus fillers. Patch symbol_sector for this test only.

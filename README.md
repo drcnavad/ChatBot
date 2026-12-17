@@ -14,7 +14,7 @@ Keys live in `.env` (`ALPACA_LIVE_KEY_ID` / `ALPACA_LIVE_SECRET_KEY`, never prin
 "Live: RS short-term": one line with its own cash and share counts in `Reports/sleeve_ledger.json` (v4,
 `sleeves.py`), run exactly as its `forward_test.py` line:
 - **From Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027): "Short-term relative strength, skip stretched buys":**
-  relative strength over 10/21/63 days (63-day counted double from Fri Nov 6, 2026), max 4 per sector, top 10 equal weight (~9.9% each), 99% invested; full rebalance every Friday
+  relative strength over 10/21/63 days weighted equally (63-day counted double from Fri Nov 6 to Thu Dec 17, 2026), no sector limit (max 4 per sector until Dec 17, 2026; both changed by Chirag on Dec 17, effective Fri Dec 18), top 10 equal weight (~9.9% each), 99% invested; full rebalance every Friday
   2:30 PM CT only (Thursday on a holiday), no Mon-Thu trades. A stock more than 15% above its 10-day
   average is not newly bought (held ones kept, not topped up; leftover target weight stays cash); blocked picks are replaced down to rank 20. (Through Nov 30 the
   stretch rule used the 20-day average; the 10-day rule and the drop of the QQQ filter take effect Fri Dec 4, 2026.)

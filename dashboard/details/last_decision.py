@@ -112,8 +112,11 @@ def decision_table(positions, equity):
             return f"stretched: >{STRETCH}"
         if bool(soon.get(s, False)):
             return "earnings within 5 days"
-        if n_sec.get(symbol_sector.get(s), 0) >= 4:
-            return f"sector cap: 4 {symbol_sector.get(s)} already"
+        import backtest_engine as _be
+        _cap = float(_be.WINNER.get("sector_cap", 0.4))
+        _cap_n = max(1, int(_cap * int(_be.WINNER.get("n", 10)) + 1e-9))
+        if _cap < 1 and n_sec.get(symbol_sector.get(s), 0) >= _cap_n:   # no sector limit live from Fri Dec 18, 2026
+            return f"sector cap: {_cap_n} {symbol_sector.get(s)} already"
         return f"rank {r}: top 10 already filled"
 
     def act(s):
@@ -196,7 +199,7 @@ def render_last_decision(p):
     else:
         st.caption("No rebalance yet.")
     st.caption(f"{RANK_NEXT} = ranks at the {now_day:%a %b %-d} close; {NEXT} = a Friday rebalance at that close through "
-               f"the live plan (top 10 equal ~9.9%, 99% invested, max 4 per sector, no new buys >{STRETCH} or within "
+               f"the live plan (top 10 equal ~9.9%, 99% invested, no sector limit, no new buys >{STRETCH} or within "
                "5 days of earnings, replacements to rank 20). A preview: prices move until Friday.")
     tone = lambda v: GOOD if v in ("Buy", "Add") else BAD if v in ("Sell", "Trim") or str(v).startswith("Trim") or str(v).startswith("Sell") else INK
     sty = toned(toned(t, [NEXT], fn=tone), ["Last week"], fn=lambda v: tone(str(v).split(" ")[0]))

@@ -26,7 +26,8 @@ def check(ok, what, got=""):
 
 check(be.WINNER.get("sleeves") == {"rs_short": 1.0} and sleeves.HALVES == ("rs_short",), "one rs_short book")
 live = next(c for c in ft.STRATEGIES if c["name"] == ft.LIVE_COOL)
-check(all(live.get(k) == v for k, v in ft.LIVE_CFG.items()), "the paper line that mirrors live = LIVE_CFG")
+check(all(live.get(k) == v for k, v in ft.LIVE_CFG_DEC18.items()), "the paper line that mirrors live = LIVE_CFG_DEC18 (equal 10/21/63, no sector cap; Dec 17, 2026)")
+check(live.get("score") == "rs_short" and live["select"]["sector_cap"] == 1.0 and live.get("regime") is None      and live.get("stretch") == "stretched_live", "live mirror: rs_short (equal 10/21/63), no sector cap, no QQQ filter, 10-day stretch")
 
 inp = sleeves.inputs()
 d, inp = sleeves.rebalance_inputs(None, inp)

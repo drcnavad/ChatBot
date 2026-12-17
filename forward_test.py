@@ -100,7 +100,7 @@ GROUP_LABEL = {
 # the defensive sleeve (sector_mapping.defensive; paper lines only — live RS short-term dropped it Oct 29, 2026),
 # Mon-Thu sell worse than rank 20 refilled from the top 10 / next eligible rank <= 20, do_not_buy never bought;
 # "exit" = (sell below, refill from top), "regime" = another market filter; no spare-cash buys.
-PLAIN = {"max_pick_rank": None, "cap_soft": False, "sector_cap": 0.4}  # walk every rank, strict max 4/sector (live too; replacements use the same cap)
+PLAIN = {"max_pick_rank": None, "cap_soft": False, "sector_cap": 0.4}  # walk every rank, strict max 4/sector (live Nov 6 - Dec 17, 2026; replacements use the same cap)
 # The mid-week rules every C6 "mwf" strategy started with on Oct 2, 2026 (live until 2026-10-07), pinned here so a later
 # live change (t187u: no top-3 swap, exit below 20) never alters a forward-test strategy: top-3 swap below rank 15,
 # exit below rank 30 refilled from the best non-held top 10. Days Mon-Thu like live (Chirag, Oct 15; Mon/Wed before).
@@ -111,9 +111,14 @@ NOW = dict(score="rs", midweek={"enter_top": None, "exit_below": None, "days": M
            never_buy=True)
 EQ = PLAIN                                                # (equal weight is now the only sizing)
 SIMPLE = dict(select=PLAIN, earnings=None)                # a plain top-10 strategy: no rank-20 limit, no earnings skip
-# the live line's config: from Fri Dec 4, 2026 (Chirag, Nov 30) no QQQ filter and the 10-day stretch rule
+# the live line's config through Thu Dec 17, 2026: from Fri Dec 4, 2026 (Chirag, Nov 30) no QQQ filter and the 10-day
+# stretch rule; 63-day counted double, max 4 per sector. Kept by the paper variants and the 'Live until Dec 17' line.
 LIVE_CFG = dict(**{**NOW, "score": "rs_short_63", "sleeve": False}, select=PLAIN, calendar="weekly", cool_buys=True,
                 stretch="stretched_live", regime=None, group="rs")
+# the live line from Fri Dec 18, 2026 (Chirag, Dec 17): 10/21/63-day relative strength weighted equally and no sector cap;
+# everything else as LIVE_CFG (10-day stretch rule, no QQQ filter, Friday only, rank-20 new buys)
+LIVE_CFG_DEC18 = {**LIVE_CFG, "score": "rs_short", "select": {**PLAIN, "sector_cap": 1.0}}
+LIVE_DEC17 = "Live until Dec 17: 63 double + sector cap"
 # the live line as it was through Nov 30, 2026 (QQQ half-cash filter, 20-day stretch): the Nov 4 variants below keep it
 LIVE_CFG_NOV30 = {**LIVE_CFG, "stretch": "stretched_live20", "regime": "regime"}
 STRATEGIES = [
@@ -231,11 +236,13 @@ STRATEGIES = [
          select=PLAIN, calendar="weekly", cool_buys=True, group="rs",
          rule="Nov 4, 2026 (Chirag): the line above, and a stock more than 8% above its 20-day average "
               "is not newly bought (a held one is kept, not topped up); the next ranks fill the 10 slots."),
-    dict(name=LIVE_COOL, **LIVE_CFG,
-         rule="Live from Fri Nov 6, 2026 (Chirag): Short-term relative strength over 10/21/63 days with the 63-day counted double, top 10 equal weight (max 4 per sector), "
+    dict(name=LIVE_COOL, **LIVE_CFG_DEC18,
+         rule="Live from Fri Nov 6, 2026 (Chirag): Short-term relative strength over 10/21/63 days, top 10 equal weight, no sector limit, "
               "99% invested whatever QQQ does, Fridays only; a stock more than 15% above its 10-day average is not newly bought (a held one in the top 10 is kept, not topped up; leftover target weight stays cash); "
               "the next ranks fill the 10 slots. do_not_buy never bought. Nov 30, 2026 (Chirag): the QQQ half-cash filter removed and the "
-              "stretch rule moved from the 20-day to the 10-day average; this line was replayed from Oct 29 with these rules."),
+              "stretch rule moved from the 20-day to the 10-day average; this line was replayed from Oct 29 with these rules. Dec 17, 2026 (Chirag): the 63-day double weighting and the max-4-per-sector cap removed (equal 10/21/63, no sector limit) from Fri Dec 18; this line was replayed from Oct 29 with these rules."),
+    dict(name=LIVE_DEC17, **LIVE_CFG,
+         rule="Dec 17, 2026 paper line (Chirag): the live rules as they were from Fri Dec 4 through Thu Dec 17, 2026 - 10/21/63-day relative strength with the 63-day counted double, top 10 equal weight (max 4 per sector), 10-day stretch rule, no QQQ filter, Friday only. Replayed from Oct 29 for comparison with the new live rules. Never traded."),
     dict(name="Live, score-weighted", **LIVE_CFG_NOV30, score_weight=True,
          rule="Nov 4, 2026 (Chirag): the live line as of Nov 30 (63-day heavy, 20-day stretch, half cash when QQQ is below its 200-day), but each Friday the 10 picks are weighted by their score instead of equally."),
     dict(name="Live, 8 stocks", **{**LIVE_CFG_NOV30, "select": {**PLAIN, "n": 8}},

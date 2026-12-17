@@ -63,8 +63,9 @@ LONG_START = "2016-01-01"          # Alpaca SIP daily history floor (~2016)
 BARS_REFRESH_OVERLAP_DAYS = 5       # re-fetch this many calendar days before each symbol's max date (corrections + gaps)
 RS_WINDOWS = (21, 63, 126)
 RS_WEIGHTS = {"stock_vs_sector": 0.6, "sector_vs_spy": 0.4}
-# Live short-term RS (from Fri Nov 6, 2026): 10/21/63-day windows, 63-day counted twice (1:1:2).
-RS_SHORT_WINDOWS = (10, 21, 63, 63)
+# Live short-term RS: 10/21/63-day windows, 63-day counted twice (1:1:2) from Fri Nov 6 to Thu Dec 17, 2026;
+# equal weight again from Fri Dec 18, 2026 (Chirag, Dec 17).
+RS_SHORT_WINDOWS = (10, 21, 63)
 MAX_WEIGHT = 0.15   # per-stock cap of equity (excess stays cash); paper_trade.MAX_ORDER_PCT matches this
 
 # The live rules. The daily pipeline (main_signal_analysis.ipynb), the trade step (paper_trade.py) and the dashboard all
@@ -75,7 +76,7 @@ WINNER = {
     # buys" (sleeves.py, one sleeve, Reports/sleeve_ledger.json), Friday rebalance only. These fields are the live rules
     # (pipeline Strategy_Score / Strategy_Rank, the trade step, and the dashboard).
     "n": 10,                # top 10 equal weight (~9.9% each, 99% invested, whatever QQQ does)
-    "score": "rs_short",    # 10/21/63-day relative strength, 63-day counted twice (RS_SHORT_WINDOWS)
+    "score": "rs_short",    # 10/21/63-day relative strength, equal weight (RS_SHORT_WINDOWS; 63-day x2 until Dec 17, 2026)
     # No market filter live (Chirag, Nov 30, 2026, from Fri Dec 4): the QQQ-below-200-day half-cash mode is gone
     # (QQQ is mostly tech; the top 10 is often not). regime_symbol only feeds signal_analysis Regime_On, which the
     # paper lines with their own QQQ filter read (forward_test.REGIME_SCALE).
@@ -83,7 +84,7 @@ WINNER = {
     "stretch_ma": 10,       # a stock more than stretch_max above its stretch_ma-day average is not newly bought
     "stretch_max": 0.15,    # (held ones kept, not topped up; leftover weight stays cash). 20-day until Nov 30, 2026; 10-day from Fri Dec 4 (Chirag)
     "min_score": 0.0,       # only stocks with a score above 0 can be picked
-    "sector_cap": 0.4,      # max floor(0.4 x n) per sector = 4 with 10 stocks (replacements too)
+    "sector_cap": 1.0,      # no sector limit from Fri Dec 18, 2026 (Chirag, Dec 17); was 0.4 = max 4 per sector (replacements too)
     # Equal weight 1/n per stock, then MAX_WEIGHT (15% of equity); leftover cash stays cash.
     "buffer_rank": None,    # no rank buffer
     "rs_benchmark": "etf",  # relative strength vs the stock's sector ETF
@@ -133,7 +134,7 @@ def winner_label(n_stocks):
     S, mw = WINNER, WINNER.get("midweek_swap")
     if S.get("halves"):
         return (f"RS-S-U{n_stocks}", "Live: Short-term relative strength, skip stretched buys (from Fri Nov 6, 2026) - "
-                "10/21/63-day relative strength (63-day x2 from Nov 6), top 10 (max 4 per sector) equal weight (~9.9%), 99% invested (no QQQ filter from Dec 4), Fridays only (no Mon-Thu trades); "
+                "10/21/63-day relative strength (equal weight from Dec 18; 63-day x2 Nov 6 - Dec 17), top 10 (no sector limit from Dec 18; max 4 per sector before) equal weight (~9.9%), 99% invested (no QQQ filter from Dec 4), Fridays only (no Mon-Thu trades); "
                 f"a stock more than {S.get('stretch_max', 0.15):.0%} above its {S.get('stretch_ma', 10)}-day average is not newly bought (held ones kept, not topped up); blocked picks replaced down to rank 20 "
                 f"({n_stocks} stocks)")
     if S.get("score") == "low_vol" and S.get("calendar") == "monthly":

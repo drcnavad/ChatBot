@@ -267,7 +267,7 @@ check("ATR stops: with no stop the day-by-day replay = be.winner_targets exactly
       all(ft.atr_stop_targets(inp, **{**ft.STOPS[m], "k": np.inf})[0].equals(live_raw) for m in ft.STOPS))
 # the "Now" strategies (live rules of Oct 15): do_not_buy never held, checks also on Tue / Thu, one change each
 now = {c["name"]: full[c["name"]] for c in ft.STRATEGIES if c.get("score") in ("rs", "rs_short", "rs_long", "tech30", "rs_calm")
-       and c.get("exit")}
+       and c.get("exit") and c["name"] != ft.LIVE_COOL}   # the live mirror scores rs_short again from Dec 17, 2026; it is not a "Now" line
 _nb = [s_ for s_ in sector_mapping.do_not_buy if s_ in full[ft.LIVE]]
 _chg = lambda t: set(t.index[(t.diff().abs().sum(axis=1) > 1e-12).to_numpy()].dayofweek)
 check("Now strategies: 11 (Nov 4: + sector caps, 5%/1% exits, old live), do_not_buy never held, trades on Tue / Thu checks too, all different",
