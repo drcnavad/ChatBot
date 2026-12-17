@@ -160,12 +160,7 @@ CSS = """
     .sa-badge-hold { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
     .sa-badge-grey { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
     .sa-why { font-size: 0.8rem; color: #64748b; margin-top: 0.35rem; }
-    .sa-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.5rem; margin-top: 0.8rem; }
-    .sa-stat { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 10px; padding: 0.45rem 0.7rem; }
-    .sa-stats .sa-stat-label { white-space: normal; }
     .sa-group-title { font-size: 0.7rem; font-weight: 700; letter-spacing: .09em; color: #64748b; text-transform: uppercase; }
-    .sa-stat-label { font-size: 0.66rem; color: #94a3b8; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
-    .sa-stat-val { font-size: 0.95rem; font-weight: 700; color: #0f172a; font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
 /* breaking-news banner (dashboard/news.py): one headline at a time, CSS fade, paused on hover */
 .sa-news{display:flex;align-items:flex-start;gap:14px;margin:10px 0 18px;padding:10px 16px;border-radius:8px;
   background:linear-gradient(90deg,#0b1f3a,#13315c);box-shadow:0 2px 6px rgba(15,23,42,.18);overflow:hidden}
@@ -343,17 +338,8 @@ def caption_text(text):
     """st.caption with literal dollar signs (Streamlit reads $...$ as math)."""
     st.caption(str(text).replace("$", "\\$"))
 
-def warning_text(text):
-    st.warning(str(text).replace("$", "\\$"))
-
 def info_text(text):
     st.info(str(text).replace("$", "\\$"))
-
-def stat_cards(items):
-    """A row of card-style numbers: [(label, value text, color)]."""
-    show_html('<div class="sa-stats">' + "".join(
-        f'<div class="sa-stat"><div class="sa-stat-label">{esc(lbl)}</div><div class="sa-stat-val" style="color:{c}">{esc(v)}</div></div>'
-        for lbl, v, c in items) + '</div>')
 
 def usd(v, sign=True):
     if v is None or v != v:

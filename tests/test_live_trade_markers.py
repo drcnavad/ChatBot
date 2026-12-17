@@ -196,7 +196,6 @@ else:
 # The chart must prefer raw bars over dividend-adjusted signal_analysis / bars_daily closes.
 if db.exists(ledger) and "COST" in signals().Symbol.values:
     from dashboard.data import ohlcv as _ohlcv_all
-    from dashboard.style import GOOD, INK
     tdata = signals()[signals().Symbol == "COST"]
     adj = _ohlcv_all("COST")
     raw = adj.copy()

@@ -2,7 +2,6 @@
 the do_not_buy line edit, the guards (pipeline running, Friday rebalance window) and the CLI list / dry-run. No network, no
 Alpaca, never writes symbols.json or sector_mapping.py."""
 import datetime
-import json
 import os
 import subprocess
 import sys

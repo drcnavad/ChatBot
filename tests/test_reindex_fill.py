@@ -3,7 +3,6 @@ reindex().fillna(False).astype(bool) for bool inputs, and no pandas downcasting 
 import os, sys, warnings
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
-import numpy as np
 import pandas as pd
 
 src = pd.DataFrame({"A": [True, False, True], "B": [False, False, True]}, index=pd.to_datetime(["2026-12-01", "2026-12-02", "2026-12-03"]))
