@@ -156,6 +156,9 @@ def replace_buy(half, cash, client, quote, rankings=None, sold=None):
     excl = held | in_led | set(pt.manual_list("buy")) | set(stop) | {str(sold or "").upper()}
     sym = next_in_line(half, excl, rankings)
     base = {"action": "buy (replacement)", "replaces": sold, "half": half, "dry_run": False}
+    import trading_pause
+    if trading_pause.is_paused() and not trading_pause.manual_override():                    # Chirag, Dec 17, 2026
+        return log({**base, "symbol": None, "status": f"no replacement: {trading_pause.paused_reason()}"})
     if not sym:
         return log({**base, "symbol": None, "status": "no replacement: no next-in-line stock left (cash stays in the half)"})
     q = quote(sym, "BUY")
@@ -190,6 +193,9 @@ def run(side, sym, amount=None, block_drop=None, dry_run=False, client=None, quo
     sym = sym.upper()
     client = client or pt.paper_trading_client()
     base = {"action": side.lower(), "symbol": sym, "dry_run": bool(dry_run)}
+    import trading_pause
+    if not dry_run and trading_pause.is_paused() and not trading_pause.manual_override():   # Chirag, Dec 17, 2026
+        return log({**base, "status": f"refused: {trading_pause.paused_reason()} (STOCK_ANALYSIS_ALLOW_PAUSED=1 overrides)"})
     if not _market_open(client):
         return log({**base, "status": "refused: market closed (regular hours only, 8:30 AM-3:00 PM CT)"})
     if side == "BUY" and sym in blocked_notes():

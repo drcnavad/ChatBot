@@ -304,8 +304,16 @@ def reconcile(data, pending=None, stop_state=None, picks=None):
                 out.append(_finding("info", f"kept|{s}", f"{s} {held[s]:g} sh is not in the strategy but is on your "
                                     "do-not-sell list (sector_mapping.py), so the bot keeps it."))
             else:
+                import trading_pause
+                nxt = ("Live trading is paused (Reports/TRADING_PAUSED), so the bot leaves it alone until trading resumes."
+                       if trading_pause.is_paused() else
+                       "The next Friday rebalance sells it; sell it by hand if you want it gone sooner.")
                 out.append(_finding("warning", f"untracked|{s}", f"{s} {held[s]:g} sh is held but not in the strategy, and no "
-                                    "sale is queued. The next Friday rebalance sells it; sell it by hand if you want it gone sooner."))
+                                    f"sale is queued. {nxt}"))
+        import trading_pause
+        if trading_pause.is_paused():                   # Chirag, Dec 17, 2026: kill switch
+            out.append(_finding("warning", "paused", f"{trading_pause.paused_reason()[:1].upper()}"
+                                f"{trading_pause.paused_reason()[1:]}. Resume: python trading_pause.py off"))
         missing = sorted(set(target) - set(held) - buys - stopped)
         if missing:
             out.append(_finding("info", "targets-not-held", "In the strategy but not held: " + ", ".join(missing)

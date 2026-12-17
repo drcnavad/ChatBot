@@ -416,6 +416,9 @@ def execute(p, pin, client=None, verify=None):
             return False
         return True
 
+    import trading_pause
+    if p.get("kind") != "cancel" and trading_pause.is_paused():             # Chirag, Dec 17, 2026: kill switch
+        return False, f"Not sent: {trading_pause.paused_reason()}."
     c = client or trading_client()
     try:
         if p["kind"] == "cancel":

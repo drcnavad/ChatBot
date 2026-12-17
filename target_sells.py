@@ -273,6 +273,9 @@ def _submit(client, sym, qty, limit, cid, dry_run):
     from alpaca.trading.requests import LimitOrderRequest
     if dry_run:
         return None, f"dry-run would SELL {qty:g} {sym} @ {limit} cid={cid}"
+    import trading_pause
+    if trading_pause.is_paused():                       # Chirag, Dec 17, 2026: kill switch
+        return None, f"trading paused (Reports/TRADING_PAUSED): would SELL {qty:g} {sym} @ {limit}, not sent"
     req = LimitOrderRequest(
         symbol=sym, qty=qty, side=OrderSide.SELL,
         time_in_force=TimeInForce.DAY, limit_price=float(limit),
@@ -393,6 +396,10 @@ def refresh_one(sym, entry, cfg, state, now, client, broker, acct, dry_run):
     except Exception as e:
         base["Action"] = "FAIL"
         base["Note"] = f"submit: {str(e)[:150]}"
+        return base
+    if order is None and not dry_run:                   # trading paused (kill switch): nothing was sent
+        base["Action"] = "SKIP"
+        base["Note"] = note
         return base
     if dry_run:
         base["Action"] = "WOULD_PLACE"

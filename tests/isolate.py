@@ -17,6 +17,7 @@ ISOLATE = (
     ("STOCK_ANALYSIS_FILL_RECAP", "fill_recap.csv"),
     ("STOCK_ANALYSIS_FILL_RECAP_SUMMARY", "fill_recap_summary.csv"),
     ("STOCK_ANALYSIS_PENDING_ORDERS", "live_pending_orders.json"),
+    ("STOCK_ANALYSIS_PAUSE_FILE", "TRADING_PAUSED"),        # trading_pause.py kill switch: tests never see the real one
 )
 
 

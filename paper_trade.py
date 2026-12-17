@@ -900,6 +900,8 @@ def submit_paper(orders, positions=None, client=None, order_date=None):
     Every submitted order carries a deterministic `client_order_id` (see
     submit_paper_extended); `client`/`order_date` behave the same as there.
     """
+    import trading_pause
+    trading_pause.guard("paper_trade.submit_paper")             # Chirag, Dec 17, 2026: kill switch
     from alpaca.trading.enums import OrderSide, TimeInForce
     from alpaca.trading.requests import MarketOrderRequest
 
@@ -1009,6 +1011,8 @@ def submit_paper_extended(orders, positions=None, record=None, client=None, orde
     `order_date` ("YYYYMMDD") stamps the client order ids (defaults to today, CT).
     Returns a DataFrame [Symbol, Side, Shares, Order_ID, Status] + the price columns; Order_ID is None when not submitted.
     """
+    import trading_pause
+    trading_pause.guard("paper_trade.submit_paper_extended")             # Chirag, Dec 17, 2026: kill switch
     from alpaca.trading.enums import OrderSide, TimeInForce
     from alpaca.trading.requests import LimitOrderRequest
 
@@ -1252,6 +1256,8 @@ def submit_paper_extended_sequenced(orders, positions=None, record=None, client=
     and the morning fill check completes any remainder.
     Returns the concatenated results DataFrame.
     """
+    import trading_pause
+    trading_pause.guard("paper_trade.submit_paper_extended_sequenced")             # Chirag, Dec 17, 2026: kill switch
     if client is None:
         client = paper_trading_client()
     sells = orders[orders["Side"] == "SELL"]
@@ -1517,6 +1523,8 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
     Appends the morning orders to Reports/live_orders_log.csv (same columns as the evening log).
     Returns a DataFrame [Symbol, Side, Shares, Order_ID, Status].
     """
+    import trading_pause
+    trading_pause.guard("paper_trade.complete_unfilled_orders")             # Chirag, Dec 17, 2026: kill switch
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
@@ -2223,6 +2231,8 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
     Raises SystemExit if keys are missing; ValueError if the
     signal CSVs are missing or empty (run main_signal_analysis.ipynb first).
     """
+    import trading_pause
+    trading_pause.guard("paper_trade.auto_trade")             # Chirag, Dec 17, 2026: kill switch
     from datetime import datetime
     from zoneinfo import ZoneInfo
 

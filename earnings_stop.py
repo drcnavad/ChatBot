@@ -346,6 +346,11 @@ def _sell(c, q, session, now, state, pending_path):
         in_regular = session == "regular"
         qty = held_now if in_regular else whole
         limit = pt._tick(q[0] * (1 - pt.LIMIT_OFFSET), False)
+        import trading_pause
+        if trading_pause.is_paused():                   # Chirag, Dec 17, 2026: kill switch
+            _once(state, f"paused|{key}", today, "warning", "no", f"{s} fell 5% below its previous close on its earnings day "
+                  "but live trading is paused (Reports/TRADING_PAUSED), so nothing was sent.")
+            return "at trigger - trading paused, not sent"
         oid, filled = None, 0.0
         if qty > 0:
             req = LimitOrderRequest(symbol=s, qty=qty, side=OrderSide.SELL, time_in_force=TimeInForce.DAY,

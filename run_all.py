@@ -464,6 +464,10 @@ def decision_gate(now_ct, state, scheduled=False):
           'wait':    D was missed and the market is closed (evening, night, weekend, holiday) -> nothing now; it runs at
                      the next session's 9:00 AM CT, unless the next decision slot comes first (then it is superseded).
     """
+    import trading_pause
+    paused = trading_pause.paused_reason()        # Chirag, Dec 17, 2026: kill switch
+    if paused:
+        return None, None, paused
     import backtest_engine as be
     import paper_trade
     D = be.last_decision_date(now_ct)
@@ -613,6 +617,10 @@ def fill_check_allowed(now_ct, pending_path=None):
     needs_investigation is True when a human must look before re-running (corrupt file, invalid date) - the caller
     must warn, write a run-log row, and exit nonzero. It is an explicit flag, not a substring of the reason, so rewording a message
     cannot silently downgrade the safety behavior."""
+    import trading_pause
+    paused = trading_pause.paused_reason()        # Chirag, Dec 17, 2026: kill switch
+    if paused:
+        return False, paused, False
     import paper_trade
     path = pending_path or paper_trade.PENDING_ORDERS_JSON
     # A corrupt backup from an earlier run must keep being reported until it is investigated and removed: the first run moved it
@@ -958,7 +966,8 @@ def main(argv=None):
     D, how, gate_why, gone = None, None, "", None
     if a.trade:
         D, how, gate_why = decision_gate(now, state, scheduled=a.scheduled and not a.start)
-        gone = superseded_decision(now, state)
+        import trading_pause
+        gone = None if trading_pause.is_paused() else superseded_decision(now, state)   # paused: no missed-decision rows
         if gone is not None and not a.dry_run:
             logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)   # before the run log
             state.update(report_superseded(gone, now))
