@@ -10,17 +10,19 @@ Keys live in `.env` (`ALPACA_LIVE_KEY_ID` / `ALPACA_LIVE_SECRET_KEY`, never prin
 > `STOCK_ANALYSIS_LIVE_HOLDINGS=off` and temp paths for every state file). Read-only checks are fine:
 > `paper_trade.py --from-account` (dry run), `trade_audit.py`.
 
-## Live strategy (`backtest_engine.WINNER`, from the 2:30 PM CT run of Tue Oct 27, 2026)
+## Live strategy (`backtest_engine.WINNER`; current rules from Fri Dec 18, 2026)
 "Live: RS short-term": one line with its own cash and share counts in `Reports/sleeve_ledger.json` (v4,
-`sleeves.py`), run exactly as its `forward_test.py` line:
-- **From Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027): "Short-term relative strength, skip stretched buys":**
-  relative strength over 10/21/63 days weighted equally (63-day counted double from Fri Nov 6 to Thu Dec 17, 2026), no sector limit (max 4 per sector until Dec 17, 2026; both changed by Chirag on Dec 17, effective Fri Dec 18), top 10 equal weight (~9.9% each), 99% invested; full rebalance every Friday
-  2:30 PM CT only (Thursday on a holiday), no Mon-Thu trades. A stock more than 15% above its 10-day
-  average is not newly bought (held ones kept, not topped up; leftover target weight stays cash); blocked picks are replaced down to rank 20. (Through Nov 30 the
-  stretch rule used the 20-day average; the 10-day rule and the drop of the QQQ filter take effect Fri Dec 4, 2026.)
+`sleeves.py`), run exactly as its `forward_test.py` line (`LIVE` = skip stretched buys):
+- **Skip-stretched from Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027); Dec 18 rules:** relative strength over
+  10/21/63 days weighted equally (63-day counted double from Fri Nov 6 to Thu Dec 17, 2026), no sector limit (max 4 per
+  sector until Dec 17, 2026; both changed by Chirag on Dec 17, effective Fri Dec 18), top 10 equal weight (~9.9% each),
+  99% invested; full rebalance every Friday 2:30 PM CT only (Thursday on a holiday), no Mon-Thu trades. A stock more
+  than 15% above its 10-day average is not newly bought (held ones kept, not topped up; leftover target weight stays
+  cash); blocked picks are replaced down to rank 20. (Through Nov 30 the stretch rule used the 20-day average; the
+  10-day rule and the drop of the QQQ filter take effect Fri Dec 4, 2026.)
 - No new buy with earnings within 5 days. From Fri Dec 4 there is no QQQ-below-200-day half-cash mode (99% invested
-  whatever QQQ does; Chirag, Nov 30). No idle cash: the weight of a
-  blocked or unpriced pick goes pro rata to the names that trade (1% cash reserve).
+  whatever QQQ does; Chirag, Nov 30). Blocked / unpriced picks are replaced by the next eligible rank ≤ 20 when possible;
+  stretch leftover and unfilled slots stay cash (1% cash reserve).
 - Decisions use the ~2:30 PM CT bar (Friday = full rebalance; Mon-Thu runs place no orders). A holding within 1 point of
   its target is not traded. A position the ledger does not own is sold at the next trade run.
 - Never bought: `sector_mapping.do_not_buy`, manual sell blocks (`Reports/manual_block.json`), stocks sold by the
@@ -69,6 +71,9 @@ python manual_trade.py blocks                                   # list active bl
   block once a close is at or below `block_until_price`. The pipeline and the fill check never buy a blocked stock.
 - **Buy:** not in the ledger, so the next pipeline trade run sells it.
 - A pending row with `"at_ask": true` (manual replacement buys) is retried by the 9 AM check at a limit <= the ask.
+
+## Agent / contributor docs
+Start with **`AGENTS.md`** only (single agent map). Always-on rule: `.cursor/rules/project-safety.mdc`. Skill: `.cursor/skills/stock-analysis/`. Generated paper-strategy catalog: `docs/FORWARD_STRATEGIES.md` (`python forward_test.py --write-catalog`).
 
 ## Key files
 | File | Role |

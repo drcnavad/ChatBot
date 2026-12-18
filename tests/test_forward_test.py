@@ -238,12 +238,18 @@ _combo = {c["name"] for c in ft.STRATEGIES if c.get("combo")}   # forward_combos
 check("registry: every strategy picks something, weights 0..19.8% (20% max x 99%), at most 99% invested",
       all((t.to_numpy() >= 0).all() and t.to_numpy().max() <= (0.198 + 1e-12 if k not in _combo else 0.25)
           and t.sum(axis=1).max() <= (0.99 + 1e-9 if k not in _combo else 1.0 + 1e-9)   # combo: drifted weights, no margin
-          and (t.sum(axis=1).max() > 0 or k == "EMA cross in a strong trend") for k, t in tg.items()),   # ADX>25: none on the fake data
+          and t.sum(axis=1).max() > 0 for k, t in tg.items()),
       {k: (round(t.to_numpy().max(), 4), round(t.sum(axis=1).max(), 4)) for k, t in tg.items()})
 check("registry: the strategies are not copies of each other (distinct weights over the fake history)",
       len({t.round(4).to_numpy().tobytes() for k, t in full.items() if k not in _combo}) >= len(ft.STRATEGIES) - len(_combo) - 5)   # the small fake history makes a few
 #                                                    coincide; the sleeve stocks are not in it (no sleeve = live now)
 check("registry: WINNER untouched", be.WINNER == w0)
+_cat_path = os.path.join(ROOT, "docs", "FORWARD_STRATEGIES.md")
+if os.path.exists(_cat_path):
+    _cat_txt = open(_cat_path).read()
+    check(f"catalog: docs/FORWARD_STRATEGIES.md lists all {len(ft.STRATEGIES)} strategies with their display names",
+          all(f"| {c['name']} | {ft.display_name(c['name'])} |" in _cat_txt for c in ft.STRATEGIES)
+          and f"Total strategies: **{len(ft.STRATEGIES)}**" in _cat_txt)
 # Forward-test safety (t187u): the strategies keep their own Mon/Wed rules (ft.MIDWEEK / EXIT_BELOW / EXIT_TO_TOP, the Oct 2
 # rules); a change of the live WINNER Mon/Wed keys must not move any of them.
 FT_PINS = dict(midweek=ft.MIDWEEK, exit_all_below=ft.EXIT_BELOW, exit_to_top=ft.EXIT_TO_TOP,

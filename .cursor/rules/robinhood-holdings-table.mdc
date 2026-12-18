@@ -1,0 +1,23 @@
+---
+description: Tabular format for Robinhood stock holdings
+alwaysApply: true
+---
+
+# Robinhood stock holdings table
+
+When the user asks to show their Robinhood stocks or holdings, always answer with a markdown table. Do not use a bullet list or prose summary as the holdings view.
+
+One row per stock per account. Do not split a holding into tax lots, and do not show a purchase date. Do not call `get_equity_tax_lots` for this view.
+
+Include Symbol, and Account when more than one account has positions. Then these columns, in this order:
+
+| Symbol | Account | Current Price | Shares Quantity | Share Amount | Avg Cost | Gain Dollars | Gain Percentage |
+
+- **Current Price**: live quote from `get_equity_quotes`.
+- **Shares Quantity**: position quantity.
+- **Share Amount**: current market value, Shares Quantity × Current Price.
+- **Avg Cost**: the position `average_buy_price`.
+- **Gain Dollars**: (Current Price − Avg Cost) × Shares Quantity.
+- **Gain Percentage**: (Current Price − Avg Cost) / Avg Cost × 100.
+
+Format money with a dollar sign and two decimals, share quantities to three decimals, and percentages with a sign and one decimal (for example `+$1,234.56`, `173.530`, `+12.4%`). Group rows by account: default account, then the agentic account, then other individual accounts, then IRAs. Mask account numbers to the last four digits.

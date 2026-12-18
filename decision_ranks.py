@@ -1,4 +1,4 @@
-"""Each stock's live rank at every decision - Reports/decision_ranks.csv (Oct 27, 2026: RS short-term).
+"""Each stock's live rank at every decision - Reports/decision_ranks.csv (live RS short-term / skip stretched).
 
 One row per stock per decision day: Date, Symbol, Rank_RS_Short.
   Rank_RS_Short = display rank (sleeves.display_ranking: score above 0 first, then the rest by score). Trading uses sleeves.ranking.

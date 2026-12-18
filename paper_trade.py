@@ -5,11 +5,12 @@
     python paper_trade.py --from-account                               # dry run with the live account (read only)
     python paper_trade.py --submit                                      # manual: DAY market orders, sells first
 
-Live rules (backtest_engine.WINNER['sleeves'], from the 2:30 PM CT run of Tue Oct 27, 2026): planned by sleeves.py
-(plan_sleeve_orders) - 100% forward_test's live line (sleeves.STRATEGY; Friday rebalance only from Nov 4, 2026),
-exactly as the forward test runs it. do_not_buy, manual sell blocks (manual_trade.py) and earnings-day stop sales
-(earnings_stop.py) are never bought; do_not_sell is never sold. Without sleeves (WINNER['sleeves'] None) plan_orders brings the account to one target
-list: current = Strategy_Weight, provisional = Provisional_Weight, auto = provisional on a rebalance day, else hold.
+Live rules (backtest_engine.WINNER / sleeves.py; current from Fri Dec 18, 2026): planned by sleeves.py
+(plan_sleeve_orders) — 100% forward_test's live line (sleeves.STRATEGY = skip stretched buys; Friday rebalance only
+from Nov 4, 2026; equal 10/21/63 + no sector cap from Dec 18). do_not_buy, manual sell blocks (manual_trade.py) and
+earnings-day stop sales (earnings_stop.py) are never bought; do_not_sell is never sold. Without sleeves
+(WINNER['sleeves'] None) plan_orders brings the account to one target list: current = Strategy_Weight,
+provisional = Provisional_Weight, auto = provisional on a rebalance day, else hold.
 auto_trade() (run_all.py --trade) checks the signal files are fresh, then sends sells first and whole-share limit orders at
 the live quote (extended-hours DAY limits after the close; regular-hours limits for a daytime catch-up); fractional rests
 and orders staged after 7 PM CT go to Reports/live_pending_orders.json, which complete_unfilled_orders()
@@ -580,7 +581,7 @@ def plan_orders(source, account_size, positions=None, picks_csv=PICKS_CSV, signa
 
 def plan_sleeve_orders(source, account_size, positions=None, picks_csv=PICKS_CSV, signal_csv=SIGNAL_CSV,
                        decision=None, live_prices=None, min_value=1.0, fractional=False):
-    """plan_orders with WINNER['sleeves'] (live from Tue Oct 27, 2026): RS short-term (sleeves.py) trades
+    """plan_orders with WINNER['sleeves'] (RS short-term / skip stretched; current rules from Fri Dec 18, 2026): sleeves.py trades
     exactly as its forward-test line on this session.
     Returns (orders, meta, targets) like plan_orders; meta['sleeves'] = sleeves.plan info, meta['sleeve_ledger'] = the
     ledger auto_trade saves after sending the orders;

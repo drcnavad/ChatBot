@@ -21,7 +21,8 @@ market hours: regular-hours orders at once (sells first, buys from the buying po
 (until 7 PM CT): whole-share extended-hours DAY limits, the rest at the 9 AM fill check; missed (Mac asleep): caught up at
 the next regular session with that decision's picks; superseded once the next decision slot arrives (one run-log row).
 The account trades exactly like the forward-test line (sleeves.plan via paper_trade.plan_sleeve_orders: the names whose
-target changed, every name on Fridays; 1-point no-trade band, 99% invested; no idle cash). --scheduled (launchd): idle starts print one
+target changed, every name on Fridays; 1-point no-trade band, 99% invested; blocked picks replaced down to rank 20;
+stretch leftover / unfilled slots stay cash). --scheduled (launchd): idle starts print one
 "idle:" line; a failed decision is retried at most 3 times, 60+ min apart.
 Schedule (launchd/install_schedule.sh): evening job Mon-Fri 11:00 AM (early-close) + 2:30 + 3:05 PM CT (+ login, wake, every 30 min) = --trade
 --scheduled, then from 3:05 PM CT once per trading day the after-close step (daily_step: signal refresh on non-decision
@@ -92,11 +93,23 @@ def saved_holdings(path=None):
         return []
 
 
+def news_blocked():
+    """Symbols that cannot be bought = paper_trade.manual_list("buy"): sector_mapping.do_not_buy + the manual sell blocks
+    in Reports/manual_block.json. Dec 11, 2026 (Chirag): these get no news, to save NewsAPI calls."""
+    blocked = {str(x).upper() for x in sector_mapping.do_not_buy}
+    try:
+        import manual_trade
+        blocked |= {str(x).upper() for x in manual_trade.blocked_notes()}
+    except Exception as e:
+        print(f"news_blocked: manual blocks unreadable ({type(e).__name__}: {e}) - using do_not_buy only")
+    return blocked
+
+
 def news_order(scores=None):
     """Buyable stocks (tradable minus do_not_buy) best first by the live RS score: ranked first (sleeves.ranking),
     then unranked / score <= 0 by score (no score last). scores: optional {symbol: score} (tests). None when
     ranks cannot be read."""
-    buy = [s for s in sector_mapping.tradable_symbols if s not in set(sector_mapping.do_not_buy)]
+    buy = [x for x in sector_mapping.tradable_symbols if x not in news_blocked()]
     try:
         if scores is None:
             import sleeves
@@ -122,12 +135,15 @@ def news_symbols(held=None, scores=None, use_ranks=True):
     Holdings + QQQ (always kept), then the top NEWS_TOP and bottom NEWS_BOTTOM buyable stocks by live RS rank,
     deduped and capped at NEWS_CAP (the bottom-end names drop first). held: symbols held; None = the saved sleeve
     ledger. No ranks -> holdings + QQQ + buyable stocks in list order, capped at NEWS_CAP.
+    Dec 11, 2026 (Chirag): do-not-buy / manual-block stocks (news_blocked) are dropped BEFORE the cap, held ones too,
+    and slots left free under NEWS_CAP go to the next buyable stocks in news_order (the middle ranks first).
     """
-    held = [str(s).upper() for s in (saved_holdings() if held is None else held)]
+    blocked = news_blocked()
+    held = [str(s).upper() for s in (saved_holdings() if held is None else held) if str(s).upper() not in blocked]
     qqq = ["QQQ"] if "QQQ" in sector_mapping.stock_symbols else []
     order = news_order(scores) if use_ranks else None
     if order is None:
-        body, tail = [s for s in sector_mapping.tradable_symbols if s not in set(sector_mapping.do_not_buy)], []
+        body, tail = [s for s in sector_mapping.tradable_symbols if s not in blocked], []
     else:
         body, tail = order[:NEWS_TOP], order[NEWS_TOP:][-NEWS_BOTTOM:][::-1]   # tail: worst first
     out = []
@@ -138,6 +154,12 @@ def news_symbols(held=None, scores=None, use_ranks=True):
     while len(out) > NEWS_CAP:   # drop from the end (bottom-45 best-of-the-worst first, then the lower top names)
         k = max(i for i, s in enumerate(out) if s not in keep) if any(s not in keep for s in out) else len(out) - 1
         out.pop(k)
+    if order is not None:        # freed slots (e.g. held do-not-buy stocks dropped) -> next buyable stocks, best first
+        for s in order:
+            if len(out) >= NEWS_CAP:
+                break
+            if s not in out:
+                out.append(s)
     return out
 
 N_CALLS = NEWS_CAP                            # NewsAPI + Finnhub per run: news_symbols() is capped at NEWS_CAP

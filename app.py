@@ -7,8 +7,8 @@ Page layout, top to bottom:
   3. "Stock Analysis" tab: your notes table (editable, saved to Reports/my_notes.csv), then the single-stock view
      (clickable stock list, stock picker, AI analysis, card, news, chart with drawings). Open any stock directly with
      http://localhost:8502/?symbol=NVDA (or ?stock=NVDA); a table row click opens it there too.
-  4. "Strategy" tab: last decision, forward test, strategy rules and holdings, data freshness and settings.
-  5. "Trading Account" tab: portfolio value, live holdings, trade audit, tax view, strategy rules.
+  4. "Strategy" tab: Decisions, Forward test (rules/holdings on hover), data freshness and settings.
+  5. "Trading Account" tab: portfolio value, live holdings, trade audit, strategy rules.
 
 The app only READS the report tables (SQLite data/stock_analysis.db, via db.py) written by `python run_all.py` for strategy data, plus the live holdings from the
 Alpaca account (read-only GETs via alpaca_paper.py, at most once a minute). The dashboard itself never places orders except from the bottom-right chat button (chatbot/core.py), which asks for your PIN (chatbot/pin.py) before every order / cancel / close. It never calls
@@ -36,6 +36,7 @@ from dashboard.news import render_news_banner, render_stock_news  # noqa: E402
 from dashboard.page import build_page, render_kpis, render_ops_banner, render_ticker, render_top_bar  # noqa: E402
 from dashboard.sector_table import render_sector_table  # noqa: E402
 from dashboard.short_stock import render_short_stock  # noqa: E402
+from dashboard.quarterly import render_quarterly_financials  # noqa: E402
 from dashboard.stock_chart import render_stock_chart  # noqa: E402
 from dashboard.stock_view import render_stock_picker, render_stock_section  # noqa: E402
 from dashboard.style import setup_page  # noqa: E402
@@ -80,6 +81,7 @@ def render_stock(p, ticker, tdata):
         render_stock_section(p, ticker, tdata)
         render_stock_news(ticker)
         render_stock_chart(ticker, tdata)
+        render_quarterly_financials(ticker)   # bottom of the stock view: quarter-over-quarter financials + price vs fair value
 
 @st.fragment(run_every=30)
 def auto_refresh():

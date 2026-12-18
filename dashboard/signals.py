@@ -100,7 +100,7 @@ def _live_rebalance_plan(slot, signal_mtime):
 
 
 def rebalance_plan(df):
-    """The Next rebalance preview (live RS short-term, Oct 27, 2026): (next rebalance, as-of, {SYMBOL: (action, % of account,
+    """The Next rebalance preview (live RS short-term / skip stretched, Dec 18 rules): (next rebalance, as-of, {SYMBOL: (action, % of account,
     day)}); falls back to strategy_picks.csv below when Alpaca cannot be read."""
     try:
         import db
@@ -139,14 +139,6 @@ def _pipeline_plan(df):
     plan.update({s: ("Blocked", 0.0) for s, (a, _) in list(plan.items())
                  if (a == "Buy" and s in dnb) or (a in ("Buy", "Keep") and s in manual)})
     return day, as_of, plan
-
-def plan_text(plan, sym):
-    """'Buy 14.23%' / 'Keep 9.14%' / 'Sell' / 'not picked'."""
-    action, w = plan.get(sym, (None, 0.0))[:2]
-    return f"{action} {w:.2f}%" if action in ("Buy", "Keep", "Take over") else (action or "not picked")
-
-
-
 
 def _held_symbols():
     """Uppercase symbols currently held in live Alpaca (empty on failure)."""

@@ -1,0 +1,7 @@
+---
+description: Forward-test edits — follow AGENTS.md
+globs: "forward_test.py,forward_combos.py,dashboard/details/forward_test.py,tests/test_forward_*.py"
+alwaysApply: false
+---
+
+Follow **AGENTS.md** (Forward-test naming). After `STRATEGIES` / `DISPLAY_NAMES` edits: `python forward_test.py --write-catalog`.

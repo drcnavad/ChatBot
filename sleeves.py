@@ -34,7 +34,7 @@ PLAN_CSV = os.environ.get("STOCK_ANALYSIS_SLEEVE_PLAN") or os.path.join(REPORTS,
 SKIP_CSV = os.environ.get("STOCK_ANALYSIS_DECISION_SKIPS") or os.path.join(REPORTS, "decision_skips.csv")
 LEDGER_HISTORY = os.environ.get("STOCK_ANALYSIS_LEDGER_HISTORY") or os.path.join(REPORTS, "ledger_history")
 HALVES = ("rs_short",)
-STRATEGY = {"rs_short": "Short-term relative strength, skip stretched buys"}   # Fri Nov 6, 2026 (Chirag)
+STRATEGY = {"rs_short": "Short-term relative strength, skip stretched buys"}   # skip-stretched Fri Nov 6; Dec 18 rules via WINNER
 LABEL = STRATEGY
 VERSION = 4
 CT = ZoneInfo("America/Chicago")
@@ -454,8 +454,8 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
     Drop an unheld starting pick if it is
     ranked worse than max_rank, stretched, blocked, soon to report earnings, unpriced, or would break the sector cap
     (floor(sector_cap * n_picks); missing sector = unique per symbol). Fill remaining slots from rank order with the
-    same gates. If the book is longer than n_picks, keep the best-ranked n (a held name worse than max_rank stays when
-    the book is already exactly n; it drops only if more than n names are present and n better-ranked ones exist).
+    same gates.     If the book is longer than n_picks, drop the worst-ranked *unheld* names first so held names (including
+    stretched or rank > max_rank) stay; only if holdings alone exceed n_picks are the worst held names trimmed.
     Each slot is min(invested / len(book), max_weight); leftover cash stays cash.
     """
     import backtest_engine as be
@@ -543,7 +543,14 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
     if len(book) < n_picks and (book or names or held_set) and not quiet:
         print(f"  Only {len(book)} of {n_picks} slots filled with stocks ranked <= {max_rank}; the rest stays in cash")
     if len(book) > n_picks:
-        book = sorted(book, key=lambda s: (rank_of.get(s, 10 ** 9), s))[:n_picks]   # unranked ties: by name
+        # Prefer kept holdings (incl. held-stretched / held-rank>max_rank). Drop the worst unheld names first so a
+        # held name is not sold only to refill a better-ranked new pick (Chirag BIIB-like stretch rule).
+        held_in = [s for s in book if s in held_set]
+        unheld = sorted((s for s in book if s not in held_set), key=lambda s: (rank_of.get(s, 10 ** 9), s))
+        if len(held_in) >= n_picks:
+            book = sorted(held_in, key=lambda s: (rank_of.get(s, 10 ** 9), s))[:n_picks]
+        else:
+            book = held_in + unheld[: n_picks - len(held_in)]
     if not book:
         return {}
     slot = min(float(invested) / len(book), max_w)

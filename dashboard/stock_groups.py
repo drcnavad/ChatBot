@@ -3,7 +3,7 @@ Display only: nothing here feeds the strategy or orders."""
 
 
 def _rankings():
-    """{half: (targets, ranking)} at the latest close (live: RS short-term, Oct 27, 2026): targets = sleeves.half_weights
+    """{half: (targets, ranking)} at the latest close (live: RS short-term skip stretched, Dec 18 rules): targets = sleeves.half_weights
     > 0, ranking = sleeves.ranking (best first)."""
     import sleeves
     import sector_mapping as sm

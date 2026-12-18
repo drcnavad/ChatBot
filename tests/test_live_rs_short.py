@@ -1,4 +1,5 @@
-"""Live rules from Tue Oct 27, 2026 (Chirag): 100% "Short-term relative strength", exactly its forward_test line
+"""Live rules (current: Fri Dec 18, 2026 Dec 18 equal 10/21/63 + no sector cap; skip-stretched from Fri Nov 6):
+100% "Short-term relative strength, skip stretched buys", exactly its forward_test line
 (+ the no-idle-cash fill). Mocked: no broker calls, the ledger is a temp file."""
 import os
 import sys
@@ -80,10 +81,12 @@ blk = next(iter(buys.index))
 o3, _ = sleeves.plan(d, {}, 100000.0, px, ledger=None, inp=inp, no_buy={blk: "x"})
 check(blk not in set(o3[o3["Side"] == "BUY"]["Symbol"]), "do_not_buy: never bought")
 
-# no idle cash (Oct 26, 2026): a blocked target's weight goes to the half's other buys, pro rata; total = the strategy's own
+# Blocked new pick is replaced (not left as idle cash for that slot); total buy notional stays near the unblocked plan.
+# Stretch leftover is different: held-stretched no-top-up leaves cash (see test_live_plan / band tests).
 o4, i4 = sleeves.plan(d, {}, 100000.0, px, ledger=None, inp=inp, no_buy={blk: "x"})
 b4 = o4[o4["Side"] == "BUY"]["Est_Value"].sum()
-check(abs(b4 - orders[orders["Side"] == "BUY"]["Est_Value"].sum()) < 300, "blocked pick: its cash is spread over the other buys", b4)
+check(abs(b4 - orders[orders["Side"] == "BUY"]["Est_Value"].sum()) < 300,
+      "blocked pick: replaced so buy notional stays near the unblocked plan", b4)
 # equal-weight slot, then the 15% per-stock cap (excess stays cash)
 from unittest import mock as _mock
 _fake = __import__("pandas").Series([3.0, 2.0, 1.0], index=["A", "B", "D"])

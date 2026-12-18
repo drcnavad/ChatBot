@@ -136,13 +136,7 @@ def stop_cid(sym, e_date, attempt=1):
     return f"live-stop-{pd.Timestamp(e_date):%Y%m%d}-{sym}" + (f"-r{attempt}" if attempt > 1 else "")
 
 # ----------------------------------------------------------------------------- inputs (tests replace these)
-def account():
-    import alpaca_paper as ap
-    return ap.PaperAccount()
-
-def trading_client():
-    import paper_trade as pt
-    return pt.paper_trading_client()
+from alpaca_common import account, trading_client   # shared with the other live-order job (identical bodies)
 
 def latest_quote(sym):
     import paper_trade as pt

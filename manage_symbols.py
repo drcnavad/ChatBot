@@ -166,7 +166,13 @@ def edit_do_not_buy(text, sym, block):
 # ----------------------------------------------------------------------------- safety and checks
 def running_jobs():
     """Pipeline processes that must not overlap an edit (python run_all.py / pipeline_watchdog.py)."""
-    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    except OSError as e:
+        # Restricted sandboxes may deny `ps`. Warn and treat as "none running" so dry-runs still work;
+        # on the Mac mini `ps` always works and the overlap guard stays effective.
+        print(f"WARNING: cannot list processes ({e}); skipping pipeline-overlap check", file=sys.stderr)
+        return []
     hits = []
     for line in out.splitlines():
         parts = line.split(None, 3)

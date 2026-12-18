@@ -81,11 +81,16 @@ book = sleeves.finalize_book(start10, held, rank_of, {}, set(), set(), set(ranke
 check("R23" in book and len(book) == 10 and "R10" not in book,
       "held rank 23 stays when the book is already 10 (R10 is not swapped in)", book)
 
-# more than 10 names (9 good + held 23 + held 24) trims to best 10, dropping 23/24
+# more than 10 names (9 unheld + held 23 + held 24): keep both held, drop the worst unheld (R9); never pull in R10
 book = sleeves.finalize_book(ranked[:9] + ["R23", "R24"], {"R23", "R24"}, rank_of, {}, set(), set(),
                              set(ranked), 10, 0.99, max_rank=20, sector_cap=1.0)
-check("R24" not in book and "R23" in book and "R10" not in book and len(book) == 10,
-      "when the book is over n, trim the worst already-in name (R24); do not pull in R10", book)
+check("R23" in book and "R24" in book and "R9" not in book and "R10" not in book and len(book) == 10,
+      "when the book is over n, drop worst unheld first (keep held R23/R24); do not pull in R10", book)
+# holdings alone exceed n: then trim the worst held names
+book = sleeves.finalize_book(ranked[:12], set(ranked[:12]), rank_of, {}, set(), set(),
+                             set(ranked), 10, 0.99, max_rank=20, sector_cap=1.0)
+check(len(book) == 10 and "R11" not in book and "R12" not in book and "R10" in book,
+      "when holdings alone exceed n, trim the worst held names", book)
 
 # --- cool_buys last-day membership matches finalize_book / replace_blocked (synthetic frame) ---
 # 3 sessions, Friday-like weekly on first and last; start with a stretched new name and a rank-21 unheld.

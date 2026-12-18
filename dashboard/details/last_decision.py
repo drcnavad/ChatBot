@@ -63,6 +63,42 @@ def last_rebalance(path=None):
     return day, {s: f"{str(g['Side'].iloc[-1]).capitalize()} {g['D'].iloc[-1]:%b %-d}" for s, g in mine.groupby("Symbol")}
 
 
+def last_fill_dates(path=None):
+    """(last bought, last sold) {SYMBOL: 'Dec 4, 2026'} - the latest buy fill and latest sell fill per stock, all-time,
+    from the dashboard's Alpaca fill cache (data/fill_history_cache.json, CT dates). Display only; reads the file, no
+    Alpaca request. Dec 9, 2026 (Chirag): Strategy tab 'Last bought' / 'Last sold' columns."""
+    import json
+    import os
+    from dashboard.settings import CT
+    if path is None:
+        try:
+            import alpaca_paper as ap
+            path = ap.FILL_CACHE
+        except Exception:
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                "data", "fill_history_cache.json")
+    bought, sold = {}, {}
+    try:
+        with open(path) as f:
+            fills = (json.load(f) or {}).get("fills") or []
+    except Exception:
+        return bought, sold
+    for a in fills:
+        sym, side = str(a.get("symbol") or "").upper(), str(a.get("side") or "").lower()
+        ts = a.get("transaction_time")
+        if not sym or not ts or side not in ("buy", "sell"):
+            continue
+        try:
+            day = pd.to_datetime(ts, utc=True).tz_convert(CT).date()
+        except Exception:
+            continue
+        book = bought if side == "buy" else sold
+        if sym not in book or day > book[sym]:
+            book[sym] = day
+    fmt = lambda b: {k: f"{v:%b} {v.day}, {v.year}" for k, v in b.items()}
+    return fmt(bought), fmt(sold)
+
+
 def decision_table(positions, equity):
     """(table, last day, rank-now day, preview day, preview error) - one row per stock: Stock, Sector, Held now (live
     Alpaca positions), Last week (latest action since the last Friday: Buy / Sell / Trim = partial sell, still held /
@@ -138,6 +174,12 @@ def decision_table(positions, equity):
                      "Last week": (side[s] if s in side else "Hold" if s in book_now else "—"),
                      RANK_LAST: then.get(s), RANK_NEXT: now.get(s), NEXT: a, "Why": why(s, a)})
     t = pd.DataFrame(rows, columns=["Stock", "Sector", "Held now", "Last week", RANK_LAST, RANK_NEXT, NEXT, "Why"])
+    try:                                            # last buy / last sell fill dates, all-time (fill cache)
+        lb, ls = last_fill_dates()
+    except Exception:
+        lb, ls = {}, {}
+    t["Last bought"] = [lb.get(str(x).upper(), "—") for x in t["Stock"]]
+    t["Last sold"] = [ls.get(str(x).upper(), "—") for x in t["Stock"]]
     try:
         from dashboard.data import last_next_earnings
         ed = last_next_earnings(t["Stock"].tolist())
@@ -227,7 +269,8 @@ def _render_skips_and_recap(last):
             shown = skips.copy()
             shown["Date"] = pd.to_datetime(shown["Date"], errors="coerce").dt.strftime("%b %-d, %Y")
             day = f" at the {last:%a %b %-d} rebalance" if last is not None else ""
-            st.caption(f"Skipped (not newly bought){day}: stretched, earnings, sector cap, or rank worse than 20.")
+            st.caption(f"Skipped (not newly bought){day}: stretched, earnings, sector cap (off live since Dec 18), "
+                       f"or rank worse than 20.")
             show(shown[["Symbol", "Rank", "Reason"]], fit=True, key="decision_skips")
     except Exception:
         pass

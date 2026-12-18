@@ -61,7 +61,7 @@ LIVE_COOL = "Short-term relative strength, skip stretched buys"
 RS_FRIDAYS = "Relative strength, Fridays only"
 NOW_HALVES = (LIVE_NOW, RS_FRIDAYS)   # the 50/50 paper line's two halves
 BLEND = "Half short-term, half Friday relative strength"
-LIVE = LIVE_COOL    # live from Fri Nov 6, 2026 (Chirag); the line the verdict and the dashboard compare against
+LIVE = LIVE_COOL    # skip-stretched from Fri Nov 6, 2026; Dec 18 rules via LIVE_CFG_DEC18; paper comparison line
 LV = ("lowvol", "full", "month", 0.5)   # the low vol half of the 50/50 lines (forward_combos legs)
 LIVE_MARK = " · Current strategy (live)"
 ACCOUNT = "My Alpaca account"
@@ -113,11 +113,13 @@ EQ = PLAIN                                                # (equal weight is now
 SIMPLE = dict(select=PLAIN, earnings=None)                # a plain top-10 strategy: no rank-20 limit, no earnings skip
 # the live line's config through Thu Dec 17, 2026: from Fri Dec 4, 2026 (Chirag, Nov 30) no QQQ filter and the 10-day
 # stretch rule; 63-day counted double, max 4 per sector. Kept by the paper variants and the 'Live until Dec 17' line.
+# Historical Dec 4 - Dec 17 rules: pin the 10-day / 15% stretch frame (do not follow a later WINNER stretch_ma change).
 LIVE_CFG = dict(**{**NOW, "score": "rs_short_63", "sleeve": False}, select=PLAIN, calendar="weekly", cool_buys=True,
-                stretch="stretched_live", regime=None, group="rs")
-# the live line from Fri Dec 18, 2026 (Chirag, Dec 17): 10/21/63-day relative strength weighted equally and no sector cap;
-# everything else as LIVE_CFG (10-day stretch rule, no QQQ filter, Friday only, rank-20 new buys)
-LIVE_CFG_DEC18 = {**LIVE_CFG, "score": "rs_short", "select": {**PLAIN, "sector_cap": 1.0}}
+                stretch="stretched_live10", regime=None, group="rs")
+# Current live paper line (Fri Dec 18+): equal 10/21/63, no sector cap; stretch tracks WINNER so the paper LIVE line
+# stays aligned with the account when stretch_ma / stretch_max are edited on purpose.
+LIVE_CFG_DEC18 = {**LIVE_CFG, "score": "rs_short", "select": {**PLAIN, "sector_cap": 1.0},
+                  "stretch": "stretched_live"}
 LIVE_DEC17 = "Live until Dec 17: 63 double + sector cap"
 # the live line as it was through Nov 30, 2026 (QQQ half-cash filter, 20-day stretch): the Nov 4 variants below keep it
 LIVE_CFG_NOV30 = {**LIVE_CFG, "stretch": "stretched_live20", "regime": "regime"}
@@ -129,10 +131,10 @@ STRATEGIES = [
               "whose ETF has the best 63-day return."),
     dict(name="Top technical scores", score="tech", group="technical",
          rule="Ranks on the technical score alone (moving averages, RSI, MACD). Top 10, Friday rebalance and Mon-Thu checks."),
-    dict(name="Top 10 quant scores", score="quant", tiebreak=None, group="quant",
-         rule="Quant Score only, 10 stocks. The score is 0-100 from the trend, the moving averages, the 20-day VWAP, RSI, MACD "
-              "and Bollinger bands (a missing part counts as 50). It holds the 10 highest scores above 50, Friday rebalance "
-              "and Mon-Thu checks, equal weights."),
+    dict(name="Top 10 quant scores", score="quant", tiebreak=None, select={"n": 10}, group="quant",
+         rule="Holds 10 stocks: the 10 highest Quant Scores above 50 (0-100 from trend, moving averages, 20-day VWAP, RSI, "
+              "MACD and Bollinger bands; a missing part counts as 50), with no relative strength tiebreak. Friday rebalance and Mon-Thu checks, equal weights. "
+              "Not every stock with a Quant Score — only the top 10."),
     dict(name="Quant plus relative strength", score="quant_rs", group="quant",
          rule="Ranks on a 50/50 blend of Quant Score rank and relative strength rank. Top 10, Friday rebalance and Mon-Thu checks."),
     dict(name="Best company fundamentals", score="fundamental", calendar="monthly", select=EQ, earnings=None, group="fundamental",
@@ -156,8 +158,8 @@ STRATEGIES = [
               "The 6-month return must be positive. Equal weight, every Friday. Low volatility in uptrend is a different "
               "line: it holds the calmest stocks above their 200-day average and does not rank the size of the gain."),
     dict(name="Closest to 200-day highs", score="high_200", calendar="monthly", select={**EQ, "n": 20}, earnings=None, group="momentum",
-         rule="The 20 stocks closest to their highest close of the last 200 trading days (today's close divided by that "
-              "high; 1 means the stock is at the high). Equal weight, monthly."),
+         rule="Holds the 20 stocks closest to their highest close of the last 200 trading days (close / 200-day high; "
+              "1 means at the high). Equal weight, monthly."),
     dict(name="Quality plus momentum", score="quality_mom", calendar="monthly", **SIMPLE, group="fundamental",
          rule="Top 10 by half the company-report score (Fundamental_Weight, the quality rank) and half the 12-1 month momentum "
               "rank (return from 12 months ago to 1 month ago). Monthly, equal weights."),
@@ -176,7 +178,7 @@ STRATEGIES = [
          rule="Relative strength only, Friday rebalance, Mon-Thu sell below rank 20, with 15 ranked stocks "
               "plus the five defensive stocks."),
     dict(name=LIVE_NOW, **{**NOW, "score": "rs_short", "sleeve": False}, group="rs",
-         rule="Live from Oct 29, 2026 (Chirag): relative strength over 10, 21 and 63 trading days (60% stock vs its sector "
+         rule="Traded live Oct 29 - Nov 5, 2026 (Chirag): relative strength over 10, 21 and 63 trading days (60% stock vs its sector "
               "ETF, 40% that ETF vs SPY), top 10 equal weight (no defensive sleeve), Friday rebalance + Mon-Thu sell below "
               "rank 20 refilled by the next eligible stock ranked 20 or better (earnings within 5 days skipped). "
               "do_not_buy never bought."),
@@ -197,30 +199,35 @@ STRATEGIES = [
               "line exactly; a stock both pick is held by both, each paying from its own half (no overlap rule). "
               "Value = the average of the two lines."),
     dict(name="Short-term relative strength, skip stretched", **{**NOW, "score": "rs_short_cool", "sleeve": False}, group="rs",
-         rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength, but a stock more than 8% above its 20-day "
-              "average can't be bought or kept that day."),
+         rule="Nov 4, 2026 paper line (not the Dec 18 live stretch rule): Short-term relative strength, top 10, with Mon-Thu sell "
+              "below rank 20, but a stock more than 8% above its 20-day average cannot be bought or kept that day. "
+              "The live line instead skips new buys more than 15% above the 10-day average and trades Fridays only."),
     dict(name="Short-term relative strength, max 3 per sector", **{**NOW, "score": "rs_short", "sleeve": False},
          select={**PLAIN, "sector_cap": 0.3}, group="rs",
-         rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength, but at most 3 of the 10 stocks from one sector "
+         rule="Nov 4, 2026 (Chirag): same as Short-term relative strength (Mon-Thu sell below rank 20, equal 10/21/63, no stretch "
+              "rule — not the Dec 18 Friday-only live line), but at most 3 of the 10 stocks from one sector "
               "(the next best rank from another sector fills the slot)."),
     dict(name="Short-term relative strength, max 2 per sector", **{**NOW, "score": "rs_short", "sleeve": False},
          select={**PLAIN, "sector_cap": 0.2}, group="rs",
-         rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength, but at most 2 of the 10 stocks from one sector "
+         rule="Nov 4, 2026 (Chirag): same as Short-term relative strength (Mon-Thu sell below rank 20, equal 10/21/63, no stretch "
+              "rule — not the Dec 18 Friday-only live line), but at most 2 of the 10 stocks from one sector "
               "(the next best rank from another sector fills the slot)."),
     dict(name="Short-term relative strength, 5%/1% exits, refill next day", **{**NOW, "score": "rs_short", "sleeve": False},
          select=PLAIN, calendar="weekly", tpsl=(0.05, 0.01), refill=True, group="rs",
-         rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength (Fridays only), but each trading day a holding whose close is "
+         rule="Nov 4, 2026 (Chirag): Friday-only short-term RS (equal 10/21/63, max 4 per sector, no stretch rule — not the "
+              "Dec 18 live stretch line), but each trading day a holding whose close is "
               "+5% or more above its entry close is sold (take profit), or -1% or more below it (stop); the next trading day the freed cash "
               "buys the best-ranked eligible stock not held (live ranking, positive score, never a do-not-buy or a stock "
               "sold this week). Friday rebalances back to the plain top 10."),
     dict(name=LIVE_COLD, **{**NOW, "score": "rs_short_cold", "sleeve": False},
          select=PLAIN, calendar="weekly", group="rs",
-         rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength (Fridays only), but no stock from the 2 sectors "
+         rule="Nov 4, 2026 (Chirag): Friday-only short-term RS (equal 10/21/63, max 4 per sector, no stretch rule — not the "
+              "Dec 18 live stretch line), but no stock from the 2 sectors "
               "with the best 1-year return (the Home tab sector table: equal-weight mean of each sector's stocks) is bought "
               "or kept; the next ranks fill the 10 slots."),
     dict(name=COLD_COOL, **{**NOW, "score": "rs_short_cold", "sleeve": False},
          select=PLAIN, calendar="weekly", cool_buys=True, group="rs",
-         rule="Nov 4, 2026 (Chirag): the line above, and a stock more than 8% above its 20-day average "
+         rule="Nov 4, 2026 (Chirag): Friday-only short-term RS skipping the top 2 sectors (1-year), and a stock more than 8% above its 20-day average "
               "is not newly bought (a held one is kept, not topped up); the next ranks fill the 10 slots."),
     dict(name=LIVE_COOL, **LIVE_CFG_DEC18,
          rule="Live from Fri Dec 18, 2026 (Chirag, Dec 17): Short-term relative strength over 10/21/63 days weighted equally, top 10 equal weight, no sector limit, "
@@ -757,8 +764,9 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     hot2 = top2.reindex(columns=sect.to_numpy(), fill_value=False).set_axis(cols, axis=1).astype(bool)
     ma20 = c / c.rolling(20).mean()
     stretched = ma20.gt(1.08)                   # Nov 4: close more than 8% over its 20-day average (the comparison lines)
-    stretched_live20 = ma20.gt(1.15)            # the live rule Nov 4 - Nov 30, 2026: more than 15% over the 20-day average
-    # live (LIVE_COOL) from Fri Dec 4, 2026 (Chirag, Nov 30): more than WINNER stretch_max (15%) over the stretch_ma (10) day average
+    stretched_live20 = ma20.gt(1.15)            # pinned: Nov 4 - Nov 30, 2026 live stretch (>15% over 20-day average)
+    stretched_live10 = (c / c.rolling(10).mean()).gt(1.15)  # pinned: Dec 4 - Dec 17 live stretch (>15% over 10-day average)
+    # current live paper line (LIVE_CFG_DEC18): follows WINNER so stretch edits stay aligned with the account
     stretched_live = (c / c.rolling(int(be.WINNER.get("stretch_ma", 10))).mean()).gt(1 + float(be.WINNER.get("stretch_max", 0.15)))
     scores = {
         "live": live,
@@ -809,7 +817,9 @@ def strategy_inputs(sig, facts=None, earnings=None, bench=None, bars=None, sent_
     qqq = b["QQQ"] if "QQQ" in b else pd.Series(np.nan, index=dates)
     # bottom-45 news universe (reconstructed): same order as run_all.news_order on the live RS/score blend
     bottom45 = bottom_news_mask(live.where(eligible), n=45)
-    return {"close": c.ffill(), "stretched": stretched, "stretched_live": stretched_live, "stretched_live20": stretched_live20, "scores": scores, "weights": weights, "eligible": eligible, "vol": vol, "regime": regime,
+    return {"close": c.ffill(), "stretched": stretched, "stretched_live": stretched_live,
+            "stretched_live10": stretched_live10, "stretched_live20": stretched_live20,
+            "scores": scores, "weights": weights, "eligible": eligible, "vol": vol, "regime": regime,
             "bench": b, "up": up, "ma200": f["ma_200"], "ma10": f["ma_10"], "ma30": f["ma_30"], "ma50": f["ma_50"],
             "qqq50": (qqq > qqq.rolling(50).mean()).reindex(dates).fillna(False),
             "weekly": weekly, "live_cal": be.winner_rebalance_days(dates, live=True), "earnings": earnings, "atr": atr,
@@ -1544,12 +1554,93 @@ def _log_problem(message, error):
     except Exception as e:
         print(f"run log not written ({e})")
 
+def write_strategy_catalog(path=None):
+    """Write docs/FORWARD_STRATEGIES.md from STRATEGIES / DISPLAY_NAMES. `python forward_test.py --write-catalog`."""
+    out = path or os.path.join(ROOT, "docs", "FORWARD_STRATEGIES.md")
+
+    def _calendar(c):
+        if c.get("calendar"):
+            return str(c["calendar"])
+        w = c.get("weights")
+        if w == "trend":
+            return "weekly"
+        if w == "dip":
+            return "daily"
+        if c.get("news"):
+            return "weekly"
+        if c.get("event") or c.get("b200") or c.get("worst"):
+            return "event"
+        return "mwf"
+
+    def _score(c):
+        if c.get("score"):
+            return str(c["score"])
+        if c.get("weights"):
+            return str(c["weights"])
+        kind = (c.get("event") or {}).get("kind")
+        return str(kind) if kind else "—"
+
+    def _stretch(c):
+        if c.get("score") == "rs_short_cool":
+            return "score-gated (rs_short_cool)"
+        if c.get("stretch"):
+            return str(c["stretch"])
+        if c.get("cool_buys"):
+            return "stretched (default 8%/20d)"
+        return "—"
+
+    lines = [
+        "# Forward strategies catalog",
+        "",
+        "Generated from `forward_test.STRATEGIES`. Do not hand-edit; run `python forward_test.py --write-catalog`.",
+        "",
+        f"Live comparison line (`LIVE`): **{LIVE}** → display `{display_name(LIVE)}`",
+        "",
+        f"Total strategies: **{len(STRATEGIES)}**",
+        "",
+        f"`PIN` default = n={PIN['n']}, sector_cap={PIN['sector_cap']} (none if >=1). "
+        f"`PLAIN`/`EQ` = sector_cap={PLAIN['sector_cap']} (max 4/10).",
+        "",
+        "| Stored name | Display | Group | n | Sector cap | Score/weights | Calendar | Stretch |",
+        "|---|---|---|---:|---:|---|---|---|",
+    ]
+    for c in STRATEGIES:
+        name = c["name"]
+        sel = {**PIN, **(c.get("select") or {})}
+        cap = float(sel.get("sector_cap", 1.0))
+        cap_s = "none" if cap >= 1.0 - 1e-12 else f"{cap:g}"
+        lines.append(
+            f"| {name} | {display_name(name)} | {c.get('group', '')} | {sel.get('n', 10)} | {cap_s} | "
+            f"{_score(c)} | {_calendar(c)} | {_stretch(c)} |"
+        )
+    lines += [
+        "",
+        "## Helpers not in the catalog",
+        "",
+        "`atr_stop_targets` / `STOPS` support optional `stop` / `replay` keys (no current `STRATEGIES` entry uses them).",
+        "",
+        "Removed Dec 18, 2026 (must stay out of `STRATEGIES`): "
+        "`Short-term relative strength, take 5% profit / 1% stop`, `EMA cross in a strong trend`.",
+        "",
+    ]
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w") as f:
+        f.write("\n".join(lines))
+    print(f"Wrote {out} ({len(STRATEGIES)} strategies)")
+    return out
+
+
 def main(argv=None):
     """Update the paper strategies (and with --record save today's account row), then print the leaderboard. Returns the
     exit code: 1 when a part failed (each failure is one run-log row; a saved day is never redone or lost)."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--record", action="store_true", help="also save today's account row (reads the live account, GET only)")
+    p.add_argument("--write-catalog", action="store_true",
+                   help="write docs/FORWARD_STRATEGIES.md from STRATEGIES and exit")
     a = p.parse_args(argv)
+    if a.write_catalog:
+        write_strategy_catalog()
+        return 0
     rc = 0
     try:
         print(f"strategies: {update_strategies()} new row(s) -> {os.path.relpath(STRATEGIES_CSV, ROOT)}")

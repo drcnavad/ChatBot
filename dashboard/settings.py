@@ -29,7 +29,7 @@ STRETCH = f"{WINNER.get('stretch_max', 0.15):.0%} above its {WINNER.get('stretch
 def rules_text():
     """The live rules (from the first RS short-term rebalance, Fri Oct 30, 2026; defensive sleeve off Oct 29) in plain words."""
     return (f"**Strategy rules: {STRATEGY_NAME}**\n"
-            "- **Whole account** runs forward_test's \"Short-term relative strength, skip stretched buys\" exactly (from Fri Nov 6, 2026) (Reports/sleeve_ledger.json).\n"
+            "- **Whole account** runs forward_test's \"Short-term relative strength, skip stretched buys\" exactly (skip-stretched from Fri Nov 6, 2026; current equal 10/21/63 + no sector cap from Fri Dec 18, 2026) (Reports/sleeve_ledger.json).\n"
             "- **Score:** relative strength over 10, 21 and 63 trading days, weighted equally (the 63-day was counted double from Fri Nov 6 to Thu Dec 17, 2026; Chirag, Dec 17) (60% stock vs its sector ETF, 40% that ETF vs SPY); "
             f"a stock more than {STRETCH} not newly bought (held ones kept; 20-day average until Nov 30, 2026); the top 10 (no sector limit from Fri Dec 18, 2026; at most 4 from one sector before), equal weights (~9.9% each), 99% invested whatever QQQ does (the QQQ half-cash filter was removed Nov 30, 2026). No defensive sleeve (removed Oct 29, 2026).\n"
             "- **When:** full rebalance every Friday 2:30 PM CT (Thursday when Friday is a holiday) only; no Mon-Thu trades "

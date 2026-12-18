@@ -14,7 +14,12 @@ venv/
 # IDE / agent tooling / OS
 .vscode/
 .idea/
-.cursor/
+# Keep Cursor project rules/skills shareable; ignore the rest of .cursor/ (e.g. mcp.json)
+.cursor/*
+!.cursor/rules/
+!.cursor/rules/**
+!.cursor/skills/
+!.cursor/skills/**
 *.swp
 .DS_Store
 
@@ -23,10 +28,13 @@ Reports/
 my_positions.csv
 *.log
 
-# Local notes and backups
-docs/
+# Local notes and backups (project agent docs are tracked)
 *.md
 !README.md
+!AGENTS.md
+!docs/
+!docs/*.md
+!.cursor/skills/**/SKILL.md
 *.bak-20*
 *Backup*/
 
@@ -51,3 +59,5 @@ data/*.bak*
 # Analyst-note cache (dashboard/ai.py)
 data/ai_notes.json
 data/ai_notes.json.tmp
+data/equity_15min_cache.json
+data/equity_15min_cache.json.tmp

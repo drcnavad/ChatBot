@@ -72,9 +72,9 @@ MAX_WEIGHT = 0.15   # per-stock cap of equity (excess stays cash); paper_trade.M
 # read this one dict.
 # Change a rule here, then run `python run_all.py`.
 WINNER = {
-    # Live from Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027): 100% "Short-term relative strength, skip stretched
-    # buys" (sleeves.py, one sleeve, Reports/sleeve_ledger.json), Friday rebalance only. These fields are the live rules
-    # (pipeline Strategy_Score / Strategy_Rank, the trade step, and the dashboard).
+    # Skip-stretched from Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027); current fields = Fri Dec 18 rules
+    # (equal 10/21/63, no sector cap). 100% "Short-term relative strength, skip stretched buys" (sleeves.py, one sleeve,
+    # Reports/sleeve_ledger.json), Friday rebalance only. Pipeline / trade / dashboard all read this dict.
     "n": 10,                # top 10 equal weight (~9.9% each, 99% invested, whatever QQQ does)
     "score": "rs_short",    # 10/21/63-day relative strength, equal weight (RS_SHORT_WINDOWS; 63-day x2 until Dec 17, 2026)
     # No market filter live (Chirag, Nov 30, 2026, from Fri Dec 4): the QQQ-below-200-day half-cash mode is gone
@@ -133,7 +133,8 @@ def winner_label(n_stocks):
     """(tag, name) of the live rules for n_stocks scored stocks, e.g. 'LV-M-U84' / 'C6-U91-NS-MW30R10-E5'."""
     S, mw = WINNER, WINNER.get("midweek_swap")
     if S.get("halves"):
-        return (f"RS-S-U{n_stocks}", "Live: Short-term relative strength, skip stretched buys (from Fri Nov 6, 2026) - "
+        return (f"RS-S-U{n_stocks}", "Live: Short-term relative strength, skip stretched buys "
+                "(skip-stretched from Fri Nov 6, 2026; current rules from Fri Dec 18) - "
                 "10/21/63-day relative strength (equal weight from Dec 18; 63-day x2 Nov 6 - Dec 17), top 10 (no sector limit from Dec 18; max 4 per sector before) equal weight (~9.9%), 99% invested (no QQQ filter from Dec 4), Fridays only (no Mon-Thu trades); "
                 f"a stock more than {S.get('stretch_max', 0.15):.0%} above its {S.get('stretch_ma', 10)}-day average is not newly bought (held ones kept, not topped up); blocked picks replaced down to rank 20 "
                 f"({n_stocks} stocks)")
@@ -172,7 +173,8 @@ def winner_label(n_stocks):
 # Live portfolio size: the live weights (signal_analysis / strategy_picks / changes / mid-week check, read by paper_trade.py
 # and the app) are the rule weights x LIVE_INVESTED, each rounded DOWN to a 2-decimal percent (9.87% = 0.0987), so a full
 # portfolio sums to at most 99% and rounding can never push it over 100%. A paper line's QQQ halving is already in its
-# rule weights (a regime-off week targets at most 49.5%). The regression tests use the unscaled rule weights.
+# rule weights (a regime-off week targets at most 49.5%; paper lines only - the live book has no QQQ filter since Fri Dec 4, 2026).
+# The regression tests use the unscaled rule weights.
 LIVE_INVESTED = 0.99
 
 def live_weights(w):

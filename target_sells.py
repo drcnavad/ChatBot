@@ -151,14 +151,7 @@ def in_window(now_ct, cfg):
     return True, "in window"
 
 
-def trading_client():
-    import paper_trade as pt
-    return pt.paper_trading_client()
-
-
-def account():
-    import alpaca_paper as ap
-    return ap.PaperAccount()
+from alpaca_common import account, trading_client   # shared with the other live-order job (identical bodies)
 
 
 def held_qty(sym, acct=None):

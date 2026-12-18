@@ -1,0 +1,15 @@
+---
+description: Live-money safety and project map for Stock Analysis
+alwaysApply: true
+---
+
+# Project safety
+
+Full map: **AGENTS.md** (single agent entry point).
+
+- Never run live trading (`run_all.py --trade` / `--fill-check`, `paper_trade.py --submit`, `manual_trade.py` buy/sell without `--dry-run`) unless the user explicitly asks.
+- Never commit `.env`, API keys, or `Reports/`.
+- Stock universe only via `symbols.json` / `sector_mapping.py` / `manage_symbols.py`.
+- Live rules: `backtest_engine.WINNER`. Paper strategies: `forward_test.STRATEGIES` (never traded).
+- Exactly four notebooks (all pipeline). Prefer AGENTS.md “Where to edit” before opening any notebook.
+- Do not commit unless the user asks.
