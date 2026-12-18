@@ -11,5 +11,6 @@ Full map: **AGENTS.md** (single agent entry point).
 - Never commit `.env`, API keys, or `Reports/`.
 - Stock universe only via `symbols.json` / `sector_mapping.py` / `manage_symbols.py`.
 - Live rules: `backtest_engine.WINNER`. Paper strategies: `forward_test.STRATEGIES` (never traded).
-- Exactly four notebooks (all pipeline). Prefer AGENTS.md “Where to edit” before opening any notebook.
+- Exactly four notebooks (all pipeline). Prefer AGENTS.md “Where to edit” / Notebooks before opening any `.ipynb`. Do not delete `score(fn,…)` callbacks or nested retry helpers; prefer `pipeline_util` / `fair_value`.
+- Forward-test edits: follow AGENTS.md “Forward-test naming”. After `STRATEGIES` / `DISPLAY_NAMES` changes: `python forward_test.py --write-catalog`.
 - Do not commit unless the user asks.

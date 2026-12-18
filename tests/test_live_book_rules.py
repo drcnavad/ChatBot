@@ -81,16 +81,31 @@ book = sleeves.finalize_book(start10, held, rank_of, {}, set(), set(), set(ranke
 check("R23" in book and len(book) == 10 and "R10" not in book,
       "held rank 23 stays when the book is already 10 (R10 is not swapped in)", book)
 
-# more than 10 names (9 unheld + held 23 + held 24): keep both held, drop the worst unheld (R9); never pull in R10
+# more than 10 names, neither held stretched: trim by rank (R24 drops; R23 stays; do not pull in R10)
 book = sleeves.finalize_book(ranked[:9] + ["R23", "R24"], {"R23", "R24"}, rank_of, {}, set(), set(),
                              set(ranked), 10, 0.99, max_rank=20, sector_cap=1.0)
+check("R24" not in book and "R23" in book and "R9" in book and "R10" not in book and len(book) == 10,
+      "when the book is over n and held are not stretched, trim by rank (drop R24); do not pull in R10", book)
+# BIIB: held stretched is protected over a better-ranked unheld when oversize
+book = sleeves.finalize_book(ranked[:9] + ["R23", "R24"], {"R23", "R24"}, rank_of, {}, {"R23", "R24"}, set(),
+                             set(ranked), 10, 0.99, max_rank=20, sector_cap=1.0)
 check("R23" in book and "R24" in book and "R9" not in book and "R10" not in book and len(book) == 10,
-      "when the book is over n, drop worst unheld first (keep held R23/R24); do not pull in R10", book)
+      "when over n, keep held-stretched first (drop worst unheld R9); do not pull in R10", book)
 # holdings alone exceed n: then trim the worst held names
 book = sleeves.finalize_book(ranked[:12], set(ranked[:12]), rank_of, {}, set(), set(),
                              set(ranked), 10, 0.99, max_rank=20, sector_cap=1.0)
 check(len(book) == 10 and "R11" not in book and "R12" not in book and "R10" in book,
       "when holdings alone exceed n, trim the worst held names", book)
+# full stale book must rotate: 10 held at ranks 11-20 vs starting top 10 → end with R1-R10
+book = sleeves.finalize_book(ranked[:10], set(ranked[10:20]), rank_of, {}, set(), set(),
+                             set(ranked), 10, 0.99, max_rank=20, sector_cap=1.0)
+check(set(book) == set(ranked[:10]) and abs(sum(book.values()) - 0.99) < 1e-12,
+      "unstretched full book rotates to the top 10; slots sized as invested/n_picks", book)
+# unfilled slots stay cash (8 names → 8 * 0.099, not 8 * 0.99/8)
+book = sleeves.finalize_book(ranked[:8], set(), rank_of, {}, set(), set(),
+                             set(ranked[:8]), 10, 0.99, max_rank=20, sector_cap=1.0)
+check(len(book) == 8 and all(abs(v - 0.099) < 1e-12 for v in book.values()),
+      "unfilled slots stay cash: each slot is invested/n_picks", book)
 
 # --- cool_buys last-day membership matches finalize_book / replace_blocked (synthetic frame) ---
 # 3 sessions, Friday-like weekly on first and last; start with a stretched new name and a rank-21 unheld.

@@ -123,8 +123,8 @@ Focused: `test_live_plan`, `test_live_book_rules`, `test_live_rs_short`, `test_f
 
 ## Pitfalls
 
-- **Held + stretched:** stay in book, not topped up; when oversize, drop **unheld** first (`sleeves.finalize_book`).  
-- **Stretch leftover / unfilled slots stay cash**; blocked new picks are **replaced** to rank ≤ 20.  
+- **Held + stretched:** stay in book, not topped up; when oversize, keep held-stretched first, then trim everyone else by rank (`sleeves.finalize_book`) so a full stale book can still rotate.
+- **Stretch leftover / unfilled slots stay cash** (slot = invested/`n`, not invested/`len(book)`); blocked new picks are **replaced** to rank ≤ 20.
 - Do not recompute saved forward-test days. Do not change `WINNER` mid-week without asking.  
 - `manage_symbols.running_jobs` needs `ps` (warns and skips in restricted sandboxes).
 
@@ -135,7 +135,8 @@ Focused: `test_live_plan`, `test_live_book_rules`, `test_live_rs_short`, `test_f
 | Path | Role |
 |------|------|
 | `AGENTS.md` | **This file** — only agent map you need |
-| `.cursor/skills/stock-analysis/SKILL.md` | Points here |
-| `.cursor/rules/project-safety.mdc` | Always-on safety (short) |
-| `docs/FORWARD_STRATEGIES.md` | Generated catalog only |
+| `.cursor/skills/stock-analysis/SKILL.md` | Thin skill → points here |
+| `.cursor/rules/project-safety.mdc` | Always-on safety + notebook / forward-test pointers |
+| `.cursor/rules/robinhood-holdings-table.mdc` | Robinhood holdings table format (unrelated to live bot) |
+| `docs/FORWARD_STRATEGIES.md` | Generated catalog only (`forward_test.py --write-catalog`) |
 | `README.md` | Human schedule / live blurb |

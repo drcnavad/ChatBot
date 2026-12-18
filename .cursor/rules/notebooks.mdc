@@ -1,7 +1,0 @@
----
-description: Notebook edits — follow AGENTS.md
-globs: "**/*.ipynb"
-alwaysApply: false
----
-
-Follow **AGENTS.md** (Notebooks section). Only four pipeline notebooks exist. Do not delete `score(fn,…)` callbacks or nested retry helpers. Prefer `pipeline_util` / `fair_value` shared modules.

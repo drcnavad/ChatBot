@@ -454,9 +454,9 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
     Drop an unheld starting pick if it is
     ranked worse than max_rank, stretched, blocked, soon to report earnings, unpriced, or would break the sector cap
     (floor(sector_cap * n_picks); missing sector = unique per symbol). Fill remaining slots from rank order with the
-    same gates.     If the book is longer than n_picks, drop the worst-ranked *unheld* names first so held names (including
-    stretched or rank > max_rank) stay; only if holdings alone exceed n_picks are the worst held names trimmed.
-    Each slot is min(invested / len(book), max_weight); leftover cash stays cash.
+    same gates. If the book is longer than n_picks, keep held-*stretched* names first (BIIB rule: do not sell a held
+    stretched name only to refill a better-ranked new pick); everyone else competes by rank so a full book of stale
+    unstretched holdings can still rotate. Each slot is min(invested / n_picks, max_weight); unfilled slots stay cash.
     """
     import backtest_engine as be
     n_picks = int(n_picks)
@@ -543,17 +543,15 @@ def finalize_book(names, held, rank_of, blocked, stretched, soon, priced, n_pick
     if len(book) < n_picks and (book or names or held_set) and not quiet:
         print(f"  Only {len(book)} of {n_picks} slots filled with stocks ranked <= {max_rank}; the rest stays in cash")
     if len(book) > n_picks:
-        # Prefer kept holdings (incl. held-stretched / held-rank>max_rank). Drop the worst unheld names first so a
-        # held name is not sold only to refill a better-ranked new pick (Chirag BIIB-like stretch rule).
-        held_in = [s for s in book if s in held_set]
-        unheld = sorted((s for s in book if s not in held_set), key=lambda s: (rank_of.get(s, 10 ** 9), s))
-        if len(held_in) >= n_picks:
-            book = sorted(held_in, key=lambda s: (rank_of.get(s, 10 ** 9), s))[:n_picks]
-        else:
-            book = held_in + unheld[: n_picks - len(held_in)]
+        # Protect held-stretched only (Chirag BIIB rule). Unstretched held compete by rank with new picks so a
+        # full 10-name book can still rotate on Friday when names fall out of the top ranks.
+        protect = {s for s in book if s in held_set and s in stretched}
+        rest = sorted((s for s in book if s not in protect), key=lambda s: (rank_of.get(s, 10 ** 9), s))
+        keep = sorted(protect, key=lambda s: (rank_of.get(s, 10 ** 9), s))
+        book = keep[:n_picks] if len(keep) >= n_picks else keep + rest[: n_picks - len(keep)]
     if not book:
         return {}
-    slot = min(float(invested) / len(book), max_w)
+    slot = min(float(invested) / float(n_picks), max_w)
     return {s: slot for s in book}
 
 
@@ -673,9 +671,10 @@ def plan(day, positions, equity, prices, no_buy=None, no_sell=None, fractional=T
     init = info["init"]
     no_sell = no_sell or {}
     values = {h: half_value(state[h], px) for h in HALVES}
-    # Unowned names (not do_not_sell) are sold this session — fold their value into the
-    # sleeve so buys size against that cash. Otherwise sell proceeds sit idle (Chirag).
-    unowned_mv = sum(q * (_num(px.get(s)) or 0.0) for s, q in unowned.items() if s not in no_sell)
+    # Unowned names (not do_not_sell) are sold this session — fold only *priced* value into the
+    # sleeve so buys size against real proceeds (a missing price becomes SKIP, not phantom cash).
+    unowned_mv = sum(q * p for s, q in unowned.items()
+                     if s not in no_sell and (p := _num(px.get(s))))
     if unowned_mv > 0:
         for h in HALVES:
             values[h] += unowned_mv * float(shares.get(h, 0.0) or 0.0)
