@@ -132,17 +132,11 @@ STRATEGIES = [
     dict(name="Top 10 quant scores", score="quant", tiebreak=None, group="quant",
          rule="Quant Score only, 10 stocks. The score is 0-100 from the trend, the moving averages, the 20-day VWAP, RSI, MACD "
               "and Bollinger bands (a missing part counts as 50). It holds the 10 highest scores above 50, Friday rebalance "
-              "and Mon-Thu checks, equal weights. Top 5 quant scores is the same score with 5 stocks."),
-    dict(name="Top 5 quant scores", score="quant", tiebreak=None, select={"n": 5}, group="quant",
-         rule="The same Quant Score as Top 10 quant scores (the 0-100 trend, moving-average, VWAP, RSI, MACD and Bollinger score, "
-              "above 50), holding 5 stocks instead of 10."),
+              "and Mon-Thu checks, equal weights."),
     dict(name="Quant plus relative strength", score="quant_rs", group="quant",
          rule="Ranks on a 50/50 blend of Quant Score rank and relative strength rank. Top 10, Friday rebalance and Mon-Thu checks."),
     dict(name="Best company fundamentals", score="fundamental", calendar="monthly", select=EQ, earnings=None, group="fundamental",
          rule="Top 10 by the company-report score (Fundamental_Weight), equal weight, monthly."),
-    dict(name="6-month momentum", score="mom_6", calendar="weekly", **SIMPLE, group="momentum",
-         rule="Top 10 by the plain return over the last 126 trading days (about 6 months), including the last month. Every Friday, "
-              "equal weights."),
     dict(name="Low volatility in uptrend", score="low_vol", calendar="monthly", select=EQ, earnings=None, group="lowvol",
          rule="The 10 calmest stocks by 63-day volatility, and only those whose close is above the 200-day average. "
               "How far the price rose is not the rank. Equal weight, monthly. Momentum per unit of risk is a different "
@@ -175,10 +169,6 @@ STRATEGIES = [
          rule="The 3 sector ETFs with the best 63-day (about 3-month) return, then the best half-technical half-relative-strength "
               "scores inside only those sectors. Top 10, every Friday, no Mon-Thu checks, and an earnings date "
               "never blocks a buy. Half tech half strength, max 4 per sector is different: it ranks the whole list and can hold any sector."),
-    dict(name="Buy deep dips, sell on weak signal", weights="atr_dip_signal", group="event",
-         rule="Buy when the close is 3 times ATR(14) or more below the highest close of the last 20 days, among the top 30 "
-              "of the half-technical half-relative-strength score. Does not sell after a fixed number of days. Sells when "
-              "signal analysis says SELL (score below 0) or the rank falls below 30. 10% each, at most 10, best rank first."),
     dict(name=RS_FRIDAYS, **NOW, calendar="weekly", group="rs",
          rule="Relative strength, top 10, the five defensive stocks, with the Friday rebalance only. "
               "Mon-Thu does not sell or replace anything."),
@@ -217,14 +207,10 @@ STRATEGIES = [
          select={**PLAIN, "sector_cap": 0.2}, group="rs",
          rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength, but at most 2 of the 10 stocks from one sector "
               "(the next best rank from another sector fills the slot)."),
-    dict(name="Short-term relative strength, take 5% profit / 1% stop", **{**NOW, "score": "rs_short", "sleeve": False},
-         select=PLAIN, calendar="weekly", tpsl=(0.05, 0.01), group="rs",
-         rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength, but each trading day a holding whose close is "
-              "+5% or more above its entry close is sold (take profit), or -1% or more below it (stop). Checked at the close "
-              "(closes only, no intraday). The freed cash stays in cash until the next Friday rebalance."),
     dict(name="Short-term relative strength, 5%/1% exits, refill next day", **{**NOW, "score": "rs_short", "sleeve": False},
          select=PLAIN, calendar="weekly", tpsl=(0.05, 0.01), refill=True, group="rs",
-         rule="Nov 4, 2026 (Chirag): same +5% / -1% exits (checked at the close), but the next trading day the freed cash "
+         rule="Nov 4, 2026 (Chirag): same as live Short-term relative strength (Fridays only), but each trading day a holding whose close is "
+              "+5% or more above its entry close is sold (take profit), or -1% or more below it (stop); the next trading day the freed cash "
               "buys the best-ranked eligible stock not held (live ranking, positive score, never a do-not-buy or a stock "
               "sold this week). Friday rebalances back to the plain top 10."),
     dict(name=LIVE_COLD, **{**NOW, "score": "rs_short_cold", "sleeve": False},
@@ -237,12 +223,12 @@ STRATEGIES = [
          rule="Nov 4, 2026 (Chirag): the line above, and a stock more than 8% above its 20-day average "
               "is not newly bought (a held one is kept, not topped up); the next ranks fill the 10 slots."),
     dict(name=LIVE_COOL, **LIVE_CFG_DEC18,
-         rule="Live from Fri Nov 6, 2026 (Chirag): Short-term relative strength over 10/21/63 days, top 10 equal weight, no sector limit, "
+         rule="Live from Fri Dec 18, 2026 (Chirag, Dec 17): Short-term relative strength over 10/21/63 days weighted equally, top 10 equal weight, no sector limit, "
               "99% invested whatever QQQ does, Fridays only; a stock more than 15% above its 10-day average is not newly bought (a held one in the top 10 is kept, not topped up; leftover target weight stays cash); "
-              "the next ranks fill the 10 slots. do_not_buy never bought. Nov 30, 2026 (Chirag): the QQQ half-cash filter removed and the "
-              "stretch rule moved from the 20-day to the 10-day average; this line was replayed from Oct 29 with these rules. Dec 17, 2026 (Chirag): the 63-day double weighting and the max-4-per-sector cap removed (equal 10/21/63, no sector limit) from Fri Dec 18; this line was replayed from Oct 29 with these rules."),
+              "the next ranks fill the 10 slots. do_not_buy never bought. "
+               "History: live Nov 6 - Dec 3 with the 63-day counted double, max 4 per sector, 20-day stretch and the QQQ half-cash filter; Dec 4 - Dec 17 with the 63-day counted double, max 4 per sector, 10-day stretch and no QQQ filter (see the 'Live until Dec 17' line). This paper line is replayed from Oct 29 with the Dec 18 rules."),
     dict(name=LIVE_DEC17, **LIVE_CFG,
-         rule="Dec 17, 2026 paper line (Chirag): the live rules as they were from Fri Dec 4 through Thu Dec 17, 2026 - 10/21/63-day relative strength with the 63-day counted double, top 10 equal weight (max 4 per sector), 10-day stretch rule, no QQQ filter, Friday only. Replayed from Oct 29 for comparison with the new live rules. Never traded."),
+         rule="Dec 17, 2026 paper line (Chirag): the live rules as they were from Fri Dec 4 through Thu Dec 17, 2026 - 10/21/63-day relative strength with the 63-day counted double, top 10 equal weight (max 4 per sector), 10-day stretch rule, no QQQ filter, Friday only. Replayed from Oct 29 for comparison with the new live rules."),
     dict(name="Live, score-weighted", **LIVE_CFG_NOV30, score_weight=True,
          rule="Nov 4, 2026 (Chirag): the live line as of Nov 30 (63-day heavy, 20-day stretch, half cash when QQQ is below its 200-day), but each Friday the 10 picks are weighted by their score instead of equally."),
     dict(name="Live, 8 stocks", **{**LIVE_CFG_NOV30, "select": {**PLAIN, "n": 8}},
@@ -250,13 +236,13 @@ STRATEGIES = [
     # Dec 2, 2026 paper-only concentration tests on the live rules of Dec 4 - Dec 17, 2026 (LIVE_CFG: 63-day heavy, 10-day
     # stretch, no QQQ filter, max 4 per sector). Never traded; replayed from Oct 29 like every line.
     dict(name="Live rules, 6 stocks", **{**LIVE_CFG, "select": {**PLAIN, "n": 6}},
-         rule="Dec 2, 2026 paper test: the live rules of Dec 4 - Dec 17, 2026 (63-day heavy relative strength, 10-day stretch rule, no QQQ filter, Friday only) with 6 stocks (max 2 per sector) instead of 10. Never traded."),
+         rule="Dec 2, 2026 paper test: the live rules of Dec 4 - Dec 17, 2026 (63-day heavy relative strength, 10-day stretch rule, no QQQ filter, Friday only) with 6 stocks (max 2 per sector) instead of 10. Paper only."),
     dict(name="Live rules, 15 stocks", **{**LIVE_CFG, "select": {**PLAIN, "n": 15}},
-         rule="Dec 2, 2026 paper test: the live rules of Dec 4 - Dec 17, 2026 (63-day heavy relative strength, 10-day stretch rule, no QQQ filter, Friday only) with 15 stocks (max 6 per sector) instead of 10. Never traded."),
+         rule="Dec 2, 2026 paper test: the live rules of Dec 4 - Dec 17, 2026 (63-day heavy relative strength, 10-day stretch rule, no QQQ filter, Friday only) with 15 stocks (max 6 per sector) instead of 10. Paper only."),
     dict(name="Live rules, no sector cap", **{**LIVE_CFG, "select": {**PLAIN, "sector_cap": 1.0}},
-         rule="Dec 2, 2026 paper test: the live rules of Dec 4 - Dec 17, 2026 (63-day heavy) with 10 stocks but no per-sector limit (live then held at most 4 per sector; from Fri Dec 18 live has no sector limit and weights 10/21/63 equally). Never traded."),
+         rule="Dec 2, 2026 paper test: the live rules of Dec 4 - Dec 17, 2026 (63-day heavy) with 10 stocks but no per-sector limit (live then held at most 4 per sector; from Fri Dec 18 live has no sector limit and weights 10/21/63 equally). Paper only."),
     dict(name="Live until Nov 5 (10/21/63 equal)", **{**LIVE_CFG_NOV30, "score": "rs_short"},
-         rule="Nov 4, 2026 (Chirag): the live line as it was through Thu Nov 5 - 10/21/63-day relative strength weighted equally (20-day stretch, half cash when QQQ is below its 200-day)."),
+         rule="Nov 4, 2026 (Chirag): paper line - the Nov 6 live rules (Fridays only, 20-day stretch rule, half cash when QQQ is below its 200-day, max 4 per sector) but with 10/21/63-day relative strength weighted equally instead of the 63-day counted double. Paper only; the account itself traded Short-term relative strength (Friday + Mon-Thu sells) through Thu Nov 5."),
     dict(name="Half relative strength, half buy the dip", blend=(LIVE_NOW, "Buy the dip"), group="combo",
          rule="Nov 4, 2026 (Chirag): 50% Short-term relative strength + 50% Buy the dip, each half follows its own line."),
     dict(name="Half relative strength, half worst sectors", blend=(LIVE_NOW, "Best stocks in worst sectors (2 months)"),
@@ -296,8 +282,6 @@ STRATEGIES = [
          rule="Buy when the close is below the lower Bollinger band (20, 2) with the close above the 200-day average; sell when the close is at or above the middle band or 5% below the entry (10% each, at most 10, calmest first; checked at the close)."),
     dict(name="Fast EMA crosses above slow EMA", event=dict(kind="ema"), earnings=None, group="event",
          rule="Buy on the 2nd close after the 9-day EMA crosses above the 21-day EMA; sell when the 9-day crosses below the 21-day (10% each, at most 10, calmest first; checked at the close)."),
-    dict(name="EMA cross in a strong trend", event=dict(kind="ema_adx"), earnings=None, group="event",
-         rule="The fast/slow EMA cross (2 closes) only when ADX(14) is above 25 (ADX from closes); sell when the 9-day crosses below the 21-day (10% each, at most 10, calmest first; checked at the close)."),
     dict(name="Minervini uptrend template", event=dict(kind="minervini"), earnings=None, group="event",
          rule="Buy when price > SMA50 > SMA150 > SMA200, the SMA200 is up over 1 month, within 25% of the 52-week high and over 30% above the 52-week low; sell on a close below the SMA50 (10% each, at most 10, calmest first; checked at the close)."),
     dict(name="Near 52-week highs", event=dict(kind="high52", stop=0.08), earnings=None, group="event",
@@ -305,11 +289,11 @@ STRATEGIES = [
     dict(name="Uptrend with healthy RSI", event=dict(kind="ma_rsi"), earnings=None, group="event",
          rule="Buy when the SMA50 is above the SMA200 and RSI(14) is 50-70; sell when RSI(14) falls below 40 (10% each, at most 10, calmest first; checked at the close)."),
     dict(name="Best stocks in worst sectors (2 weeks)", worst=dict(look=10), earnings=None, group="event",
-         rule="Each day, find the 3 sectors (sector_mapping.py) with the worst average stock return over the last 14 days (10 sessions); hold the top 10 stocks across them by Strategy_Score (the signal-analysis score), 10% each. Sell at +10% or -3% from the entry close; freed cash buys the best unheld stock of the current 3 worst sectors (not one sold that same day) (fewer than 10 eligible: the rest stays cash). Skips do-not-buy and manual buy blocks (KO). Checked at the close."),
+         rule="Each day, find the 3 sectors (sector_mapping.py) with the worst average stock return over the last 14 days (10 sessions); hold the top 10 stocks across them by Strategy_Score (the signal-analysis score), 10% each. Sell at +10% or -3% from the entry close; freed cash buys the best unheld stock of the current 3 worst sectors (not one sold that same day) (fewer than 10 eligible: the rest stays cash). Skips do-not-buy and manual buy blocks. Checked at the close."),
     dict(name="Best stocks in worst sectors (1 month)", worst=dict(look=21), earnings=None, group="event",
-         rule="Each day, find the 3 sectors (sector_mapping.py) with the worst average stock return over the last month (21 sessions); hold the top 10 stocks across them by Strategy_Score (the signal-analysis score), 10% each. Sell at +10% or -3% from the entry close; freed cash buys the best unheld stock of the current 3 worst sectors (not one sold that same day) (fewer than 10 eligible: the rest stays cash). Skips do-not-buy and manual buy blocks (KO). Checked at the close."),
+         rule="Each day, find the 3 sectors (sector_mapping.py) with the worst average stock return over the last month (21 sessions); hold the top 10 stocks across them by Strategy_Score (the signal-analysis score), 10% each. Sell at +10% or -3% from the entry close; freed cash buys the best unheld stock of the current 3 worst sectors (not one sold that same day) (fewer than 10 eligible: the rest stays cash). Skips do-not-buy and manual buy blocks. Checked at the close."),
     dict(name="Best stocks in worst sectors (2 months)", worst=dict(look=42), earnings=None, group="event",
-         rule="Each day, find the 3 sectors (sector_mapping.py) with the worst average stock return over the last 2 months (42 sessions); hold the top 10 stocks across them by Strategy_Score (the signal-analysis score), 10% each. Sell at +10% or -3% from the entry close; freed cash buys the best unheld stock of the current 3 worst sectors (not one sold that same day) (fewer than 10 eligible: the rest stays cash). Skips do-not-buy and manual buy blocks (KO). Checked at the close."),
+         rule="Each day, find the 3 sectors (sector_mapping.py) with the worst average stock return over the last 2 months (42 sessions); hold the top 10 stocks across them by Strategy_Score (the signal-analysis score), 10% each. Sell at +10% or -3% from the entry close; freed cash buys the best unheld stock of the current 3 worst sectors (not one sold that same day) (fewer than 10 eligible: the rest stays cash). Skips do-not-buy and manual buy blocks. Checked at the close."),
     dict(name="Golden cross confirmed by MACD", event=dict(kind="golden_macd"), earnings=None, group="event",
          rule="Buy when the SMA50 is above the SMA200 and MACD is above its signal; sell when MACD falls below the signal (10% each, at most 10, calmest first; checked at the close)."),
     dict(name="Worst news sentiment (top 10)", news=dict(n=10, min_articles=5), earnings=None, group="event",
@@ -335,15 +319,62 @@ def _common_rules(c):
     sel = {**PIN, **(c.get("select") or {})}
     cap = int(np.floor(sel["sector_cap"] * sel["n"] + 1e-9))
     earn = c.get("earnings", EARN_DAYS)
-    return (f" Common rules: equal weight; {'no sector limit' if sel['sector_cap'] >= 1 else f'at most {cap} per sector'}; "
+    # the line's own QQQ filter (strategy_targets: regime default "regime"; None = no filter) and its own sizing
+    qqq = ("weights halved at a rebalance while QQQ is below its 200-day average" if c.get("regime", "regime")
+           else "no QQQ filter: about 99% invested whatever QQQ does")
+    sizing = "weighted by score instead of equally" if c.get("score_weight") else "equal weight"
+    return (f" Common rules: {sizing}; {'no sector limit' if sel['sector_cap'] >= 1 else f'at most {cap} per sector'}; "
             f"{f'no new buy within {earn} trading days before earnings' if earn else 'earnings dates never block a buy'}; "
-            "only scores above 0 are picked; weights halved at a rebalance while QQQ is below its 200-day average; "
+            f"only scores above 0 are picked; {qqq}; "
             "do_not_buy stocks are never held.")
 for _c in STRATEGIES:                                     # the limits the code applies (said once, here)
     _c["rule"] += _common_rules(_c)
     if _c.get("group") not in GROUPS:
         raise ValueError(f"{_c['name']}: missing color group")
 GROUP_OF = {c["name"]: c["group"] for c in STRATEGIES}
+
+# Display names on the Strategy tab (Chirag, Dec 18, 2026). The stored names above stay the keys of the saved
+# forward-test history (forward_strategies / forward_strategies_holdings); only what the dashboard shows changes.
+# Names of the short-term RS lines lead with what differs between them (weighting, sector cap, stretch, calendar).
+# "(last traded <date>)": the line's rules were traded on the real account, last on that date.
+# "(live from Dec 18)": the Dec 18 rules, traded live from the Fri Dec 18, 2026 2:30 PM CT rebalance.
+# A line that was never traded live gets no suffix.
+# Live history (sleeves.STRATEGY, git log, live ledger): Short-term relative strength Oct 29 - Thu Nov 5;
+# skip-stretched-buys rules Fri Nov 6 - Dec 3 (63-day double, 20-day stretch, QQQ half-cash; no paper line keeps exactly
+# those rules); Dec 4 - Thu Dec 17 (63-day double, max 4 per sector, 10-day stretch, no QQQ filter); Dec 17 manual
+# leveraged ETFs; Dec 18 rules from Fri Dec 18.
+DISPLAY_NAMES = {
+    LIVE_COOL: "Equal 10/21/63, no sector cap (live from Dec 18)",
+    LIVE_DEC17: "63-day double, max 4 per sector (last traded Dec 17)",
+    LIVE_NOW: "Short-term RS, Mon-Thu sells below rank 20, no stretch rule (last traded Nov 5)",
+    "Live until Nov 5 (10/21/63 equal)": "Equal 10/21/63, Friday only, 20-day stretch, QQQ half-cash",
+    "Short-term relative strength, skip stretched": "Short-term RS, Mon-Thu, exclude stocks >8% above 20-day average",
+    "Live, score-weighted": "63-day double, score-weighted, 20-day stretch, QQQ half-cash",
+    "Live, 8 stocks": "63-day double, 8 stocks, 20-day stretch, QQQ half-cash",
+    "Live rules, 6 stocks": "63-day double, 6 stocks",
+    "Live rules, 15 stocks": "63-day double, 15 stocks",
+    "Live rules, no sector cap": "63-day double, no sector cap",
+}
+
+AUTO_LIVE = "Alpaca account"             # the real account row while automated trading is on
+PAUSED_LIVE = "Alpaca account (paused)"  # the real account row while the kill switch is on
+
+
+def live_account_label():
+    """Strategy-tab label of the real Alpaca account row: 'Alpaca account (paused)' while the kill switch is on
+    (Reports/TRADING_PAUSED, trading_pause.py), 'Alpaca account' otherwise. Read on every call,
+    so flipping `trading_pause.py on/off` changes the label without a code change."""
+    import trading_pause
+    return PAUSED_LIVE if trading_pause.is_paused() else AUTO_LIVE
+
+
+def display_name(name):
+    """The Strategy-tab label of a stored strategy name (unchanged when there is no rename)."""
+    name = str(name)
+    if name == LIVE + LIVE_MARK:
+        return live_account_label()
+    return DISPLAY_NAMES.get(name, name)
+
 
 STOPS = {"pre": dict(k=3.5, arm_days=7, gap_open=True), "post": dict(k=3.0, after=10)}   # atr_stop_targets settings
 FWD_BARS_START = "2026-05-01"      # ~100 sessions before the start: the 50-day volume average is full by Oct 2

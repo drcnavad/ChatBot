@@ -117,7 +117,6 @@ check("leaderboard: QQQ from the start close", abs(q["Total return %"] + 1) < 1e
       q.to_dict())
 check("leaderboard: the account and QQQ / SPY are not ranked", sm.loc[[ft.ACCOUNT, "QQQ (comparison)", "SPY (comparison)"], "Rank"].isna().all())
 vals = pd.DataFrame([{"Date": d, "Strategy": c["name"], "Value": 1.0} for d in days for c in ft.STRATEGIES])
-vals.loc[(vals["Strategy"] == "Top 5 quant scores") & (vals["Date"] >= pd.Timestamp("2026-10-09")), "Value"] = 1.02   # +2% then flat
 vals.loc[(vals["Strategy"] == "Top 10 quant scores") & (vals["Date"] >= pd.Timestamp("2026-10-09")), "Value"] = 1.02
 vals.loc[(vals["Strategy"] == "Top 10 quant scores") & (vals["Date"] == pd.Timestamp("2026-10-05")), "Value"] = 0.95  # same total, deeper drop
 lb = ft.leaderboard(daily, bench, vals)
@@ -125,7 +124,7 @@ N_RANKED = sum(bool(c.get("ranked", True)) for c in ft.STRATEGIES)   # the Oct 1
 # LIVE+LIVE_MARK is an extra ranked row = real account TWR (paper LIVE stays unmarked). N includes that mark when daily exists.
 N_WITH_LIVE = N_RANKED + 1
 check("leaderboard: ranked by total return since Oct 2, a tie goes to the smaller drawdown; Rank counts strategies only",
-      list(lb.dropna(subset=["Rank"])["Strategy"][:3]) == [ft.LIVE + ft.LIVE_MARK, "Top 5 quant scores", "Top 10 quant scores"]
+      list(lb.dropna(subset=["Rank"])["Strategy"][:2]) == [ft.LIVE + ft.LIVE_MARK, "Top 10 quant scores"]
       and list(lb.dropna(subset=["Rank"])["Rank"][:3]) == [1, 2, 3]
       and sorted(lb["Rank"].dropna()) == list(range(1, N_WITH_LIVE + 1)), lb.head(4).to_dict("records"))
 check("leaderboard: the live row is marked", (lb["Strategy"] == ft.LIVE + ft.LIVE_MARK).sum() == 1, list(lb["Strategy"]))
@@ -135,12 +134,12 @@ check("leaderboard: ranked from day one (no wait for a full week)",
       _early.head(3).to_dict("records"))
 check("verdict: too early before 12 weeks", ft.verdict(lb) == "Week 2 of 12: too early to name a winner.", ft.verdict(lb))
 long_days = pd.bdate_range("2026-10-02", periods=70)
-lv = pd.DataFrame([{"Date": d, "Strategy": c["name"], "Value": 1.0 + i * (0.002 if c["name"] == "Top 5 quant scores" else 0.0)}
+lv = pd.DataFrame([{"Date": d, "Strategy": c["name"], "Value": 1.0 + i * (0.002 if c["name"] == "Top 10 quant scores" else 0.0)}
                    for i, d in enumerate(long_days) for c in ft.STRATEGIES])
 lbq = lambda q_end: ft.leaderboard(daily.iloc[:0], pd.DataFrame({"Date": long_days, "QQQ": 100.0, "SPY": 100.0}).assign(
     QQQ=lambda x: [100.0] * 69 + [q_end]), lv)
 check("verdict: after 12 weeks the top strategy wins only if it beats live and QQQ",
-      "the winner is Top 5 quant scores" in ft.verdict(lbq(100.0)) and "no winner" in ft.verdict(lbq(200.0)),
+      "the winner is Top 10 quant scores" in ft.verdict(lbq(100.0)) and "no winner" in ft.verdict(lbq(200.0)),
       (ft.verdict(lbq(100.0)), ft.verdict(lbq(200.0))))
 
 class FakeAccount:
@@ -232,7 +231,9 @@ check(f"registry: {len(ft.STRATEGIES)} strategies with unique names, each with a
       len({c["name"] for c in ft.STRATEGIES}) == len(ft.STRATEGIES) >= 28
       and all(c.get("rule") for c in ft.STRATEGIES)
       and any(c["name"] == "Top 10 quant scores" for c in ft.STRATEGIES)
-      and any(c["name"] == "Buy deep dips, sell on weak signal" for c in ft.STRATEGIES))
+      and any(c["name"] == "Buy the dip" for c in ft.STRATEGIES)
+      and not {"Top 5 quant scores", "6-month momentum", "Buy deep dips, sell on weak signal",
+               "Short-term relative strength, take 5% profit / 1% stop", "EMA cross in a strong trend"} & {c["name"] for c in ft.STRATEGIES})   # removed Dec 18, 2026: held < 5 stocks
 _combo = {c["name"] for c in ft.STRATEGIES if c.get("combo")}   # forward_combos lines (tests/test_forward_combos.py)
 check("registry: every strategy picks something, weights 0..19.8% (20% max x 99%), at most 99% invested",
       all((t.to_numpy() >= 0).all() and t.to_numpy().max() <= (0.198 + 1e-12 if k not in _combo else 0.25)
@@ -270,8 +271,8 @@ now = {c["name"]: full[c["name"]] for c in ft.STRATEGIES if c.get("score") in ("
        and c.get("exit") and c["name"] != ft.LIVE_COOL}   # the live mirror scores rs_short again from Dec 17, 2026; it is not a "Now" line
 _nb = [s_ for s_ in sector_mapping.do_not_buy if s_ in full[ft.LIVE]]
 _chg = lambda t: set(t.index[(t.diff().abs().sum(axis=1) > 1e-12).to_numpy()].dayofweek)
-check("Now strategies: 11 (Nov 4: + sector caps, 5%/1% exits, old live), do_not_buy never held, trades on Tue / Thu checks too, all different",
-      len(now) == 11 and all((t[_nb].to_numpy() == 0).all() for t in now.values())
+check("Now strategies: 10 (Nov 4: + sector caps, 5%/1% exits, old live; the 5%/1% line without refill removed Dec 18, 2026), do_not_buy never held, trades on Tue / Thu checks too, all different",
+      len(now) == 10 and all((t[_nb].to_numpy() == 0).all() for t in now.values())
       and {1, 3} <= set().union(*(_chg(t) for t in now.values()))
       and len({t.round(6).to_numpy().tobytes() for t in now.values()}) >= 5,     # fake data: no sleeve stocks
       (_nb, sorted(set().union(*(_chg(t) for t in now.values())))))
@@ -536,10 +537,10 @@ check("event signals: every kind builds", all(ft.event_signals({**_ii, "ma10": _
 _dn = sorted(set(sector_mapping.do_not_buy) & set(full))
 check("do-not-buy: no paper strategy (all but the live rules) ever holds one",
       all((full[k][_dn].to_numpy() == 0).all() for k in full if not k.startswith("Live") and k != ft.LIVE), _dn)
-check("event lines: 13 named lines, no calendar rebalance",
+check("event lines: 12 named lines, no calendar rebalance",
       [c["name"] for c in ft.STRATEGIES if c.get("event")] == ["Technical surge with 20% take-profit", "Technical rise, exit if extreme", "10-day average crosses above 30-day",
        "Golden cross (50-day above 200-day)", "MACD bullish cross above 200-day", "New 20-day high breakout", "Bounce from lower Bollinger band", "Fast EMA crosses above slow EMA",
-       "EMA cross in a strong trend", "Minervini uptrend template", "Near 52-week highs", "Uptrend with healthy RSI", "Golden cross confirmed by MACD"]
+       "Minervini uptrend template", "Near 52-week highs", "Uptrend with healthy RSI", "Golden cross confirmed by MACD"]
       and all(ft.rebalance_days(c, {"weekly": "W"}) is None for c in ft.STRATEGIES if c.get("event")))
 
 # the rules that are not rankings, on tiny hand-made data

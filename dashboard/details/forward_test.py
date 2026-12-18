@@ -131,7 +131,7 @@ def live_returns(values):
         except Exception:
             total_d = eq - ft.START_CASH
         row = dict(pct=(eq / eod - 1) * 100, value=eq, base=eod, total=total_d)
-        out["My Alpaca account"] = out[CURRENT] = row
+        out["My Alpaca account"] = out[CURRENT()] = row
     return out
 
 def render_live_push():
@@ -312,7 +312,20 @@ def render_curve(board, values):
     if bench is not None:
         b = bench.loc[bench.index >= start]
         series.update({f"{x} (comparison)": b[x].dropna() for x in ("QQQ", "SPY") if x in b})
-    names = board["Strategy"].str.replace(ft.LIVE_MARK, "", regex=False)
+    # Alpaca account = the real Alpaca account's time-weighted growth (Reports/forward_test_daily.csv), the same path as
+    # the leaderboard's Alpaca account row. Before Dec 17, 2026 this is what the automated live strategies did.
+    try:
+        daily = read_report_csv(ft.DAILY_CSV)
+        if daily is not None and len(daily):
+            import alpaca_paper as ap
+            d = daily.assign(Date=pd.to_datetime(daily["Date"])).sort_values("Date")
+            d = d[d["Date"] >= start]
+            if len(d) > 1:
+                twr = ap.account_twr_index(d.reset_index(drop=True))
+                series[CURRENT()] = pd.Series(twr.to_numpy(), index=pd.to_datetime(d["Date"]).to_numpy())
+    except Exception:
+        pass
+    names = [CURRENT() if ft.LIVE_MARK in str(x) else str(x) for x in board["Strategy"]]
     try:
         wk, _ = by_this_week(board, live_returns_cached(values))
         wk = wk.assign(_n=names)[wk["Rank"].notna()].sort_values("Rank")["_n"]
@@ -320,18 +333,18 @@ def render_curve(board, values):
     except Exception:
         top3 = []
     options = [n for n in names if n in series]
-    default = [n for n in [ft.LIVE, "QQQ (comparison)", "SPY (comparison)"] + top3 if n in series]
+    default = [n for n in [CURRENT(), "QQQ (comparison)", "SPY (comparison)"] + top3 if n in series]
     default = list(dict.fromkeys(default))
     pick = st.multiselect("Compare", options, default=default, key="ft_curve",
-                          format_func=lambda n: CURRENT if n == ft.LIVE else n, label_visibility="collapsed")
+                          format_func=lambda n: n if n == CURRENT() else ft.display_name(n), label_visibility="collapsed")
     fig = go.Figure()
     for n in pick:
         y = series[n]
         if y.empty:
             continue
         y = (y / y.iloc[0] - 1) * 100
-        live = n == ft.LIVE
-        fig.add_trace(go.Scatter(x=y.index, y=y.values, mode="lines", name=CURRENT if live else n,
+        live = n == CURRENT()
+        fig.add_trace(go.Scatter(x=y.index, y=y.values, mode="lines", name=n if live else ft.display_name(n),
                                  line=dict(width=3.5 if live else 1.8, dash="dot" if "(comparison)" in n else None),
                                  hovertemplate="%{x|%b %-d}: %{y:+.2f}%<extra>%{fullData.name}</extra>"))
     fig.add_hline(y=0, line=dict(color="#cbd5e1", width=1))
@@ -343,7 +356,12 @@ def render_curve(board, values):
 
 HIGHLIGHT_BG = "background-color: #e2e8f0; font-weight: 700"   # subtle slate on the white table
 
-CURRENT = "Live: Short-term relative strength, skip stretched buys"   # display name of the live strategy's row (forward_test.LIVE stays its id)
+def CURRENT():
+    """Plain-string label of the real Alpaca account row, read from the kill switch on every call
+    (forward_test.live_account_label): 'Alpaca account (paused)' while Reports/TRADING_PAUSED exists,
+    'Alpaca account' otherwise."""
+    import forward_test as ft
+    return str(ft.live_account_label())
 
 def tidy_board(board, start):
     """Leaderboard for display, Chirag Oct 29 column order, weeks newest first (Nov 30, 2026):
@@ -370,7 +388,7 @@ def tidy_board(board, start):
     ordered = ["Rank", "Strategy", "Value $", "Total $", "Today %", *so_far, *weeks, total_name, "Max drawdown %"]
     b = b[[c for c in ordered if c in b.columns]]
     b.insert(2, "Rule", [rule_of(x) for x in b["Strategy"]])
-    b["Strategy"] = [CURRENT if ft.LIVE_MARK in str(x) else x for x in b["Strategy"]]
+    b["Strategy"] = [CURRENT() if ft.LIVE_MARK in str(x) else ft.display_name(x) for x in b["Strategy"]]
     return b
 
 def hover_tips(board):
@@ -378,8 +396,20 @@ def hover_tips(board):
     stocks it holds now (forward_test.holdings, the table below); blank for the account and benchmarks."""
     import forward_test as ft
     by_name, held = {c["name"]: c["rule"] for c in ft.STRATEGIES}, ft.holdings(h=read_report_csv(ft.HOLDINGS_CSV, ("Date",)))
+    stored = {ft.display_name(c["name"]): c["name"] for c in ft.STRATEGIES}
     def tip(name):
-        n = ft.LIVE if name == CURRENT else str(name).replace(ft.LIVE_MARK, "")
+        if name == CURRENT():
+            import forward_test as _ft
+            if str(CURRENT()) != _ft.PAUSED_LIVE:
+                return (f"{CURRENT()}: your real Alpaca account (time-weighted, deposits excluded). Automated trading is on; "
+                        "from the Fri Dec 18, 2026 2:30 PM CT rebalance it trades the Dec 18 rules: equal 10/21/63 relative "
+                        "strength, top 10 equal weight, no sector cap, no new buy more than 15% above its 10-day average, "
+                        "no QQQ filter, Friday rebalance. Earlier: Short-term RS with Mon-Thu sells (Oct 29 - Nov 5), "
+                        "skip-stretched-buys rules (Nov 6 - Dec 3), 63-day double + max 4 per sector (Dec 4 - Dec 17); "
+                        "on Dec 17, 2026 the account was moved by hand into leveraged ETFs.")
+            return (f"{CURRENT()}: your real Alpaca account (time-weighted, deposits excluded). Automatic orders are paused "
+                    "(Reports/TRADING_PAUSED): no automatic rebalancing until trading is switched back on.")
+        n = stored.get(str(name), str(name).replace(ft.LIVE_MARK, ""))
         if n not in by_name:
             return ""
         return f"{by_name[n]}\n\nHolds now: {held.get(n, 'cash')}"
@@ -391,12 +421,21 @@ def rule_of(name):
     """The family a leaderboard row belongs to (forward_test.GROUP_LABEL), Live / Your account / Benchmark otherwise."""
     import forward_test as ft
     name = str(name)
-    if name.startswith(ft.LIVE):
+    if name == CURRENT() or ft.LIVE_MARK in name:
         return "Live strategy"
     if name == "My Alpaca account":
         return "Your account"
-    g = ft.GROUP_OF.get(name.replace(ft.LIVE_MARK, ""))
+    g = ft.GROUP_OF.get(stored_of(name))
     return ft.GROUP_LABEL.get(g, g) if g else "Benchmark"
+
+def stored_of(name):
+    """Stored strategy name of a displayed leaderboard label."""
+    import forward_test as ft
+    name = str(name)
+    for c in ft.STRATEGIES:
+        if ft.display_name(c["name"]) == name:
+            return c["name"]
+    return name.replace(ft.LIVE_MARK, "")
 
 def live_components():
     """The forward-test lines the live strategy is built from (backtest_engine.WINNER['sleeves'] -> sleeves.STRATEGY)."""
@@ -407,8 +446,8 @@ def live_components():
 def highlight_rows(sty):
     """Darker rows: your Alpaca account, the current (live) strategy and its component line (live_components)."""
     import forward_test as ft
-    keys = ("My Alpaca account", CURRENT, *live_components())
-    on = lambda name: name == CURRENT or ft.LIVE_MARK in str(name) or str(name).replace(ft.LIVE_MARK, "") in keys
+    keys = ("My Alpaca account", CURRENT(), *live_components())
+    on = lambda name: name == CURRENT() or ft.LIVE_MARK in str(name) or stored_of(name) in keys
     return sty.apply(lambda r: [HIGHLIGHT_BG if on(r["Strategy"]) else ""] * len(r), axis=1)
 
 
@@ -434,7 +473,8 @@ def apply_live_totals(board, live=None):
     if total_col is None:
         return b
     def _row(n):
-        r = live.get(n) or (live.get(CURRENT) or live.get("My Alpaca account") if n == CURRENT else None)
+        k = stored_of(n)
+        r = live.get(n) or live.get(k) or (live.get(CURRENT()) or live.get("My Alpaca account") if n == CURRENT() else None)
         if isinstance(r, dict):
             return r
         if isinstance(r, (int, float)):          # back-compat: bare pct
@@ -482,7 +522,8 @@ def by_this_week(board, live=None):
         wk = cur[0]
     live = live or {}
     def shown(n):
-        return CURRENT if str(n).startswith(ft.LIVE) or n == CURRENT else str(n).replace(ft.LIVE_MARK, "")
+        # key into the live-returns dict, which uses the stored names (+ CURRENT() for the real account)
+        return CURRENT() if ft.LIVE_MARK in str(n) or n == CURRENT() else stored_of(n)
     def _pct(n):
         r = live.get(shown(n), live.get(n))
         if isinstance(r, dict):
@@ -527,7 +568,7 @@ def render_top10(p=None):
     h = hold.assign(Date=pd.to_datetime(hold["Date"]))
     h = h[(h["Date"] == h.groupby("Strategy")["Date"].transform("max")) & (h["Weight"] > 0)]
     top = [nm for nm, _ in c["strategies"]]
-    by = {s: [CURRENT if nm == ft.LIVE else nm for nm in top if nm in set(g["Strategy"])] for s, g in h.groupby("Symbol")}
+    by = {s: [ft.display_name(nm) for nm in top if nm in set(g["Strategy"])] for s, g in h.groupby("Symbol")}
     syms = tuple(c["stocks"]["Symbol"])
     # the Stock Analysis grid's own batched request (same symbol tuple -> the same 20 s / 60 s cache entries)
     grid = tuple(s for s in _symbols() if p is None or s in p.options)
@@ -633,7 +674,7 @@ def render_current_holdings():
     eq = float(data.get("equity") or 0)
     rows = list(t.itertuples(index=False))
     css = TILE_CSS.replace("cs_grid", "ch_grid")
-    st.markdown(f'<div class="sa-card-title">Current holdings<span>{len(rows)} stocks in the live account ({CURRENT})'
+    st.markdown(f'<div class="sa-card-title">Current holdings<span>{len(rows)} stocks in the live account ({CURRENT()})'
                 + (f" · {100 * t['Value $'].sum() / eq:.1f}% invested" if eq else "")
                 + ". Colored by this week's return, like the Top 5 consensus; label = weight, this week's return.</span></div>" + css
                 + "".join(f'<style>.st-key-cs_b_h_{r[0].replace(".", "_")} button{{background:{tile_color(wk[r[0]] / 1.5 if wk[r[0]] == wk[r[0]] else wk[r[0]])}!important}}</style>'

@@ -211,17 +211,17 @@ _wk = [c for c in _ft[0].columns if c.startswith("Week ") and "so far" not in c]
 def _ranked_ok(b):
     """Ranked rows = the ranked strategies (cfg "ranked" not False) that have a total return; the rest show '–'."""
     rk = {c["name"] for c in ft.STRATEGIES if c.get("ranked", True)}
-    names = b["Strategy"].replace({_fd.CURRENT: ft.LIVE}).str.replace(ft.LIVE_MARK, "", regex=False)
+    names = b["Strategy"].replace({_fd.CURRENT(): ft.LIVE}).map(_fd.stored_of)   # display labels (Dec 18, 2026) -> stored names
     tot = "Total since Oct 29 %"
     want = names.isin(rk) & b[tot].notna()
     return bool((b["Rank"].notna() == want).all()) or not b["Rank"].notna().any()
 _cols = list(_ft[0].columns) if _ft else []
 _want_cols = ["Rank", "Strategy", "Rule", "Value $", "Total $", "Today %", "This week (so far) %", *_wk, "Total since Oct 29 %", "Max drawdown %"]
 expect(not _ft or (_cols == _want_cols and _wk == [f"Week {k} %" for k in range(len(_wk), 0, -1)]
-                   and (_ft[0]["Strategy"] == _fd.CURRENT).sum() == 1 and _ranked_ok(_ft[0])),
+                   and (_ft[0]["Strategy"] == _fd.CURRENT()).sum() == 1 and _ranked_ok(_ft[0])),
        f"leaderboard: columns, one marked live row, every ranked strategy with data ranked (the Oct 16 live halves not): {_ft[0].to_dict('list') if _ft else None}")
 _tips = _fd.hover_tips(_ft[0]) if _ft else None
-expect(_tips is None or all(("Holds now:" in t) == (s.replace(ft.LIVE_MARK, "") in {c["name"] for c in ft.STRATEGIES} or s == _fd.CURRENT)
+expect(_tips is None or all(("Holds now:" in t) == (_fd.stored_of(s) in {c["name"] for c in ft.STRATEGIES} and s != "My Alpaca account")   # the Alpaca account hover explains the real account
                             for s, t in zip(_ft[0]["Strategy"], _tips["Strategy"])),
        "leaderboard hover: every strategy row has its rule and holdings, benchmarks/account none")
 _cs = [x for x in at.button if str(x.key).startswith("cs_b_")]
