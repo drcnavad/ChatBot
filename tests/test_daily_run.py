@@ -172,10 +172,16 @@ _t = lambda s_: datetime.fromisoformat(s_).replace(tzinfo=ra.CT)
 check("support window: a trading day 12:30-2:00 PM CT only (a late wake at 2:29 PM or a weekend waits)",
       ra.support_idle(_t("2026-10-16 13:28"), real=False) is None and ra.support_idle(_t("2026-10-16 14:29"), real=False)
       and ra.support_idle(_t("2026-10-17 13:00"), real=False) and ra.support_idle(_t("2026-10-16 12:29"), real=False))
+morning_buy = plist("com.stockanalysis.morning-buy.plist")
+check("morning-buy Mon-Fri 8:35 AM CT (--trade --scheduled: pipeline + fresh buys)",
+      morning_buy["ProgramArguments"][2:] == ["--trade", "--scheduled"]
+      and sorted((d["Weekday"], d["Hour"], d["Minute"]) for d in morning_buy["StartCalendarInterval"])
+      == [(w, 8, 35) for w in range(1, 6)])
 morning = plist("com.stockanalysis.morning.plist")
-check("9 AM fill check unchanged (Mon-Fri 9:00 AM CT, --fill-check --scheduled)",
+check("morning fill check Mon-Fri 9:00 AM CT (--fill-check --scheduled)",
       morning["ProgramArguments"][2:] == ["--fill-check", "--scheduled"]
-      and sorted((d["Weekday"], d["Hour"], d["Minute"]) for d in morning["StartCalendarInterval"]) == [(w, 9, 0) for w in range(1, 6)])
+      and sorted((d["Weekday"], d["Hour"], d["Minute"]) for d in morning["StartCalendarInterval"])
+      == [(w, 9, 0) for w in range(1, 6)])
 
 # the bar acceptance: default 30 min after the close for every job; 5 min (4:05 PM ET) only where a job asks for it
 import pandas as pd  # noqa: E402

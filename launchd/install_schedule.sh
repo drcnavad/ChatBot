@@ -9,7 +9,12 @@
 #   com.stockanalysis.support         Mon 1:00, Tue 1:07, Wed 1:14, Thu 1:21, Fri 1:28 PM CT: run_all.py --support --scheduled
 #                                     (company reports, news sentiment, earnings dates: the quota APIs, each run > 24 h
 #                                     after the last; trading days 12:30-2:00 PM only, never beside a trade run)
+#   com.stockanalysis.morning-buy     Mon-Fri 8:35 AM CT, at login, on wake, every 30 min: pipeline_watchdog.py --trade --scheduled
+#                                     (Friday 2:30 sells + GTC limit buys 1% below; Mon 8:35 = full pipeline + buys with the cash left)
+#   com.stockanalysis.cancel-ah-buys  Mon-Fri 8:30 AM CT + every 30 min: cancel_ah_buys.py (cancels the GTC limit buys in
+#                                     Reports/manual_ah_buys.json past their cancel_at; nothing due -> exits)
 #   com.stockanalysis.morning         Mon-Fri 9:00 AM CT, at login, on wake, every 30 min: pipeline_watchdog.py --fill-check --scheduled
+#                                     (leftover SELLs / buy remainders / fractional rests)
 #   com.stockanalysis.target_sells      every 15 min + at login: target_sells.py --scheduled (LIVE DAY+extended
 #                                     limit sells from Reports/target_sells_config.json, e.g. CRL @ 387.68; window
 #                                     ~3:00 AM-7:00 PM CT session days; cancels when the 2:30 run sells the name;

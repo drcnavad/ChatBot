@@ -7,7 +7,7 @@ alwaysApply: true
 
 Full map: **AGENTS.md** (single agent entry point).
 
-- Never run live trading (`run_all.py --trade` / `--fill-check`, `paper_trade.py --submit`, `manual_trade.py` buy/sell without `--dry-run`) unless the user explicitly asks.
+- Never run live trading (`run_all.py --trade` / `--fill-check`, `paper_trade.py --submit`, `manual_trade.py` / `place_ah_buys.py` without `--dry-run`) unless the user explicitly asks. Weekend AH discount buys: AGENTS.md “Manual weekend / after-hours buys”.
 - Never commit `.env`, API keys, or `Reports/`.
 - Stock universe only via `symbols.json` / `sector_mapping.py` / `manage_symbols.py`.
 - Live rules: `backtest_engine.WINNER`. Paper strategies: `forward_test.STRATEGIES` (never traded).

@@ -16,7 +16,11 @@ Keys live in `.env` (`ALPACA_LIVE_KEY_ID` / `ALPACA_LIVE_SECRET_KEY`, never prin
 - **Skip-stretched from Fri Nov 6, 2026 (locked ~12 weeks, to ~Jan 29, 2027); Dec 18 rules:** relative strength over
   10/21/63 days weighted equally (63-day counted double from Fri Nov 6 to Thu Dec 17, 2026), no sector limit (max 4 per
   sector until Dec 17, 2026; both changed by Chirag on Dec 17, effective Fri Dec 18), top 10 equal weight (~9.9% each),
-  99% invested; full rebalance every Friday 2:30 PM CT only (Thursday on a holiday), no Mon-Thu trades. A stock more
+  99% invested; Friday decision at 2:30 PM CT (Thursday on a holiday): sells then, and every planned buy as a GTC +
+  extended-hours limit 1% below the live price (canceled 8:30 AM CT next trading day if unfilled); 8:35 AM CT
+  re-runs the pipeline for a fresh list and buys it with the cash left at the bid/ask (no sells; weekend/manual buys
+  reduce what is left);
+  no Mon-Thu decisions. A stock more
   than 15% above its 10-day average is not newly bought (held ones kept, not topped up; leftover target weight stays
   cash); blocked picks are replaced down to rank 20. (Through Nov 30 the stretch rule used the 20-day average; the
   10-day rule and the drop of the QQQ filter take effect Fri Dec 4, 2026.)
@@ -50,7 +54,9 @@ rankings keep only `tradable_symbols`), so it is sold and never rebought; until 
 |---|---|---|---|
 | `com.stockanalysis.support` | Mon 1:00, Tue 1:07, Wed 1:14, Thu 1:21, Fri 1:28 PM | `run_all.py --support --scheduled`: company reports, news sentiment, earnings dates (quota APIs) | no |
 | `com.stockanalysis.evening` | Mon-Fri 2:30 PM + 3:05 PM, at login, on wake, every 30 min | `pipeline_watchdog.py --trade --scheduled` → `run_all.py`: 2:30 PM signals + decision + orders (orders on Friday only); from 3:05 PM the after-close step (`run_all.daily_step`: signal refresh, `forward_test.py --record`, `manual_trade.py update-blocks`). Never 4:05-4:30 PM. | **yes** (2:30 PM) |
-| `com.stockanalysis.morning` | Mon-Fri 9:00 AM | `pipeline_watchdog.py --fill-check --scheduled`: sends the pending rests | **yes** |
+| `com.stockanalysis.cancel-ah-buys` | Mon-Fri 8:30 AM + every 30 min | `cancel_ah_buys.py`: cancels the unfilled GTC limit buys (Friday bot + manual weekend batches) past their cancel time | cancels only |
+| `com.stockanalysis.morning-buy` | Mon-Fri 8:35 AM | `pipeline_watchdog.py --trade --scheduled`: Monday pipeline + buys with the cash left after Friday | **yes** |
+| `com.stockanalysis.morning` | Mon-Fri 9:00 AM | `pipeline_watchdog.py --fill-check --scheduled`: leftovers / fractional rests | **yes** |
 | `com.stockanalysis.tradeaudit` | Mon-Fri every 30 min 8:30 AM-3:00 PM + 3:45 PM | `refresh_dashboard_data.sh`: `trade_audit.py --write --log` (ledger, round trips, alerts) | no (GET only) |
 | `com.stockanalysis.earningsstop` | every 5 min + at login | `earnings_stop.py --loop`: 5% earnings-day stop | **yes** |
 | `com.stockanalysis.dashboard-8502` | always on | `run_dashboard_8502.sh` → `streamlit run app.py`. Restart: `launchctl kickstart -k gui/$(id -u)/com.stockanalysis.dashboard-8502` | no |

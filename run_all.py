@@ -26,9 +26,10 @@ stretch leftover / unfilled slots stay cash). --scheduled (launchd): idle starts
 "idle:" line; a failed decision is retried at most 3 times, 60+ min apart.
 Schedule (launchd/install_schedule.sh): evening job Mon-Fri 11:00 AM (early-close) + 2:30 + 3:05 PM CT (+ login, wake, every 30 min) = --trade
 --scheduled, then from 3:05 PM CT once per trading day the after-close step (daily_step: signal refresh on non-decision
-days + forward_test.py --record; never 4:05-4:30 PM CT); morning job 9:00 AM CT = --fill-check --scheduled.
+days + forward_test.py --record; never 4:05-4:30 PM CT); morning-buy 8:35 AM CT = --trade --scheduled (Mon pipeline + buys);
+morning 9:00 AM CT = --fill-check --scheduled.
 State: Reports/run_state.json (last_full_date/at, last_news_at, last_fundamentals_date, last_decision,
-decision_attempts, last_superseded, fill_problem_logged_on, last_daily_date, last_trade_at, last_fill_check_at,
+buys_pending_for, buys_done_for, decision_attempts, last_superseded, fill_problem_logged_on, last_daily_date, last_trade_at, last_fill_check_at,
 last_run_at/last_mode). Logs: Reports/logs/run_*.log (last 30) + launchd_*.log; events: Reports/run_log.csv.
 Keys (ALPACA_LIVE_KEY_ID / ALPACA_LIVE_SECRET_KEY in .env) are used only by --trade and --fill-check.
 """
@@ -432,7 +433,7 @@ def fundamentals_allowed(now_ct, state, force=False):
     return False, "the Alpha Vantage rotation already ran today (free limit 25 calls/day) - skipped (use --force-fundamentals to override)"
 
 # ----------------------------------------------------------------------------- decisions: run once, catch up if missed
-SESSION_FROM = (9, 0)            # catch-up / completion limit orders from 9:00 AM CT (30 min after the open) ...
+SESSION_FROM = (8, 30)           # regular-hours window from the open (8:30 AM CT); deferred buys fire at 8:35 ...
 SESSION_STOP_MIN = 15            # ... until 15 min before the close (2:45 PM CT; 11:45 AM on early-close days)
 DECISION_STOP_MIN = 5            # the day's own decision (2:30 PM run) still trades in regular hours until 5 min before the close
 MAX_DECISION_ATTEMPTS = 3        # launchd retries a decision whose run failed at most 3 times ...
@@ -448,7 +449,7 @@ def _parse_ct(text):
     return t if t.tzinfo else t.replace(tzinfo=CT)
 
 def in_session(now_ct, stop_min=SESSION_STOP_MIN):
-    """True in the regular-hours window for limit orders: a trading day from 9:00 AM CT until `stop_min` min before the close."""
+    """True in the regular-hours window for limit orders: a trading day from SESSION_FROM (8:30 AM CT open) until `stop_min` min before the close."""
     import backtest_engine as be
     d = now_ct.date()
     if not is_trading_day(d):
@@ -464,13 +465,44 @@ def trade_how(D, now_ct):
     return "session" if in_session(now_ct, DECISION_STOP_MIN) else "evening"
 
 def next_session_start(now_ct):
-    """The next 9:00 AM CT on a trading day at or after now_ct (today's if it is still ahead)."""
+    """The next SESSION_FROM (8:30 AM CT open) on a trading day at or after now_ct (today's if it is still ahead)."""
     d = now_ct.date()
     while True:
         start = datetime(d.year, d.month, d.day, *SESSION_FROM, tzinfo=CT)
         if is_trading_day(d) and start >= now_ct:
             return start
         d += timedelta(days=1)
+
+def buy_after_gate(now_ct, state, scheduled=False):
+    """(D, how, why) for deferred Monday buys after a Friday sell-only decision.
+
+    When WINNER['buy_after'] is set, Friday stages no BUY list: run_state buys_pending_for marks the decision.
+    At the next session's buy_after time this returns how='buy' so --trade re-runs the pipeline (fresh ranks)
+    then buys against live cash/holdings (weekend/manual buys included). how='wait' before that slot.
+    """
+    import pandas as pd
+    import paper_trade as pt
+    import backtest_engine as be
+    pending = str(state.get("buys_pending_for") or "").strip()
+    if not pending:
+        return None, None, "no deferred Monday buys pending"
+    if pt.buy_after_hm() is None:
+        return None, None, "buy_after not configured"
+    if str(state.get("buys_done_for") or "") >= pending:
+        return None, None, f"deferred buys for {pending} already done"
+    D = pd.Timestamp(pending)
+    open_at = pt.next_buy_open(D.date())
+    if open_at is None:
+        return None, None, "no buy_after open after the decision"
+    label = f"deferred buys for the {D:%a %b %d} decision"
+    if now_ct < open_at:
+        return D, "wait", f"{label} wait until {open_at:%a %b %d} {open_at.strftime('%-I:%M %p')} CT (pipeline + buy)"
+    until = be.next_decision_slot(now_ct)
+    if until is not None and now_ct >= until:
+        return None, None, f"{label} superseded by the next decision"
+    if not in_session(now_ct):
+        return D, "wait", f"{label}: market closed - pipeline + buy when the session is open"
+    return D, "buy", f"{label}: full pipeline then buy (live cash / weekend-manual)"
 
 def decision_gate(now_ct, state, scheduled=False):
     """(D, how, why): what a --trade run does now. Also shown by --dry-run, so the schedule can be tested safely.
@@ -484,7 +516,7 @@ def decision_gate(now_ct, state, scheduled=False):
           'evening': D is today, past that window and extended hours are still open -> pipeline, then whole-share
                      extended-hours limit orders; the 9 AM check completes the fractional rest.
           'wait':    D was missed and the market is closed (evening, night, weekend, holiday) -> nothing now; it runs at
-                     the next session's 9:00 AM CT, unless the next decision slot comes first (then it is superseded).
+                     the next session open (SESSION_FROM), unless the next decision slot comes first (then it is superseded).
     """
     import trading_pause
     paused = trading_pause.paused_reason()        # Chirag, Dec 17, 2026: kill switch
@@ -534,14 +566,15 @@ def decision_gate(now_ct, state, scheduled=False):
         if defer_evening:
             start = next_session_start(now_ct)
             return D, "wait", (f"{label} prior session attempt failed - evening auto-retry deferred; "
-                               f"runs {start:%a %b %d} 9:00 AM CT ({sup} if not run)")
+                               f"runs {start:%a %b %d} {start.strftime('%-I:%M %p')} CT ({sup} if not run)")
         return D, "evening", f"{label} after {be.slot_text(D)}, extended-hours orders"
     if in_session(now_ct):
         return D, "session", f"catch-up of the missed {label} now, regular-hours limit orders ({sup} if not run)"
     start = next_session_start(now_ct)
     if until and start >= until:
         return None, None, f"missed {label}: no session before the next decision ({sup})"
-    return D, "wait", f"missed {label}: waiting for the market - runs {start:%a %b %d} 9:00 AM CT ({sup} if not run)"
+    return D, "wait", (f"missed {label}: waiting for the market - "
+                       f"runs {start:%a %b %d} {start.strftime('%-I:%M %p')} CT ({sup} if not run)")
 
 def superseded_decision(now_ct, state):
     """The latest decision whose catch-up window closed without a run and was not reported yet (a Timestamp), else None.
@@ -620,7 +653,7 @@ def release_trade_lock(path=None):
     except OSError:
         pass
 
-FILL_CHECK_AFTER = (9, 0)                # 9:00 AM CT - the morning fill check opens after this
+FILL_CHECK_AFTER = (8, 35)               # next-day fill check opens here CT (matches WINNER buy_after; was 9:00)
 
 def next_trading_day_after(d):
     """Next NYSE trading day strictly after date d."""
@@ -632,10 +665,9 @@ def next_trading_day_after(d):
 def fill_check_allowed(now_ct, pending_path=None):
     """(allowed, reason, needs_investigation): may the fill check send its limit orders now?
 
-    Orders from an evening run open at 9:00 AM CT on the next trading day; orders staged by a daytime catch-up
-    (send_now) at once. Either way only in regular hours (in_session: 9:00 AM CT to 15 min before the close). Rows
-    whose decision was superseded (the next decision slot passed) are dropped before this check by
-    paper_trade.drop_superseded_orders, so nothing old is ever replayed.
+    A send_now file (decision-day / Monday orders staged in regular hours, daytime catch-up) at once; an evening run's
+    leftovers at FILL_CHECK_AFTER on the next trading day. Only in regular hours (in_session: open to 15 min before the
+    close). Superseded rows are dropped first by paper_trade.drop_superseded_orders.
     needs_investigation is True when a human must look before re-running (corrupt file, invalid date) - the caller
     must warn, write a run-log row, and exit nonzero. It is an explicit flag, not a substring of the reason, so rewording a message
     cannot silently downgrade the safety behavior."""
@@ -678,10 +710,10 @@ def fill_check_allowed(now_ct, pending_path=None):
         d = next_trading_day_after(evening)
         earliest = datetime(d.year, d.month, d.day, FILL_CHECK_AFTER[0], FILL_CHECK_AFTER[1], tzinfo=CT)
         if now_ct < earliest:
-            return False, (f"fill check for the {evening:%a %b %d} evening run opens "
-                           f"{earliest:%a %b %d} at 9:00 AM CT"), False
+            return False, (f"fill check for the {evening:%a %b %d} run opens "
+                           f"{earliest:%a %b %d %-I:%M %p} CT"), False
     if not in_session(now_ct):
-        return False, (f"{now_ct:%a %b %d %I:%M %p} CT is outside regular hours (9:00 AM CT to 15 min before the close) "
+        return False, (f"{now_ct:%a %b %d %I:%M %p} CT is outside regular hours (open to 15 min before the close) "
                        f"- the orders wait for the next session"), False
     return True, "ok", False
 
@@ -988,13 +1020,18 @@ def main(argv=None):
     D, how, gate_why, gone = None, None, "", None
     if a.trade:
         D, how, gate_why = decision_gate(now, state, scheduled=a.scheduled and not a.start)
+        if how not in ("evening", "session"):
+            bD, bhow, bwhy = buy_after_gate(now, state, scheduled=a.scheduled and not a.start)
+            if bhow in ("buy", "wait"):
+                D, how, gate_why = bD, bhow, bwhy
         import trading_pause
         gone = None if trading_pause.is_paused() else superseded_decision(now, state)   # paused: no missed-decision rows
         if gone is not None and not a.dry_run:
             logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)   # before the run log
             state.update(report_superseded(gone, now))
         if a.scheduled and how in (None, "wait") and not a.dry_run:
-            if how == "wait":                                  # a missed decision: one run-log row, then quiet
+            # Missed-decision waits get one run-log row; deferred-buy waits stay quiet until buy_after.
+            if how == "wait" and D is not None and "deferred buys" not in str(gate_why):
                 state.update(report_waiting(D, gate_why, state))
             print(f"idle: {now:%a %b %d %I:%M %p} CT - {gate_why}", flush=True)   # launchd wake/interval run: no log
             if a.now is None and not a.start and daily_idle(now, state) is None:   # the after-close step (real clock)
@@ -1024,7 +1061,10 @@ def main(argv=None):
         if idle:
             print(f"idle: {now:%a %b %d %I:%M %p} CT - {idle}", flush=True)
             return 0
-    mode, why = choose_mode(now, state, a.full, a.quick, decision=D if how == "session" else None)
+    if how == "buy":
+        mode, why = "full", f"deferred Monday buys for {D:%a %b %d}: full pipeline then buy"
+    else:
+        mode, why = choose_mode(now, state, a.full, a.quick, decision=D if how == "session" else None)
     if a.support:
         mode, why = "full", "--support: supporting data refresh"
     if a.only in {"fundamentals", "sentiment", "earnings"}:
@@ -1084,8 +1124,8 @@ def main(argv=None):
     if a.trade:
         if gone is not None:
             logging.info("SUPERSEDED: the %s decision never ran and its window closed - skipped (run-log row)", gone.date())
-        logging.info("TRADE: %s%s", {"evening": "due - ", "session": "due now - "}.get(how, "nothing to do - "), gate_why)
-        if how not in ("evening", "session"):
+        logging.info("TRADE: %s%s", {"evening": "due - ", "session": "due now - ", "buy": "due - "}.get(how, "nothing to do - "), gate_why)
+        if how not in ("evening", "session", "buy"):
             return 0
     if a.dry_run:
         return 0
@@ -1097,11 +1137,17 @@ def main(argv=None):
             logging.info("Nothing ran - the other --trade run owns this window.")
             return 0
         state = load_state()                               # re-read under the lock: never run a decision twice
-        if str(state.get("last_decision") or "") >= D.date().isoformat():
+        if how == "buy":
+            pending = str(state.get("buys_pending_for") or "")
+            if pending != D.date().isoformat() or str(state.get("buys_done_for") or "") >= pending:
+                release_trade_lock()
+                logging.info("TRADE: deferred buys for %s not pending (already done or cleared) - nothing to do", D.date())
+                return 0
+        elif str(state.get("last_decision") or "") >= D.date().isoformat():
             release_trade_lock()
             logging.info("TRADE: the %s decision already ran (another run finished it) - nothing to do", D.date())
             return 0
-        if a.scheduled and not a.start:                    # launchd attempts count toward MAX_DECISION_ATTEMPTS
+        if a.scheduled and not a.start and how != "buy":   # launchd attempts count toward MAX_DECISION_ATTEMPTS
             att = state.get("decision_attempts") or {}
             n = int(att.get("n", 0)) + 1 if att.get("decision") == D.date().isoformat() else 1
             state.update(update_state(decision_attempts={"decision": D.date().isoformat(), "n": n, "at": clock()}))
@@ -1212,9 +1258,12 @@ def _fill_check(now, run_id, saved_argv, mode, state, ckpt_write, ckpt_clear, cl
 
 def _trade(D, how, failures, state, clock, ckpt):
     """The --trade phase for decision D (under the trade lock). how = 'evening' (extended-hours limit orders, completed
-    by the 9 AM check) or 'session' (a missed decision caught up in regular hours: orders staged, then sent at once as
-    limit orders under the fill-check lock). D is marked done (run_state last_decision) only when the sleeve
-    ledger saved (if any) and no SELL submit FAILED; FAILED rows are staged for the 9 AM fill-check.
+    by the 9 AM check), 'session' (regular-hours: orders staged then sent at once), or 'buy' (Monday after
+    buy_after: pipeline already refreshed ranks; cancel the unfilled Friday limit buys, finish leftover SELLs, then
+    BUYs only with the cash on hand). With buy_after the decision day sends SELLs, then the BUYs as GTC limits below
+    the live price (_friday_limit_buys).
+    D is marked done (run_state last_decision) only when the sleeve ledger saved (if any) and no SELL submit FAILED;
+    with buy_after, Friday also sets buys_pending_for and Monday clears it via buys_done_for.
     Returns (results, meta)."""
     proceed, reason = _trade_decision(failures)
     if not proceed:
@@ -1227,18 +1276,44 @@ def _trade(D, how, failures, state, clock, ckpt):
     now_ct = datetime.fromisoformat(clock())
     if D.date() == now_ct.date() and how in ("session", "evening"):
         how = trade_how(D, now_ct)                         # the pipeline took a while: check the window again
-    session = how == "session"
+    session = how in ("session", "buy")
+    buy_session = how == "buy"
     logging.info("=== trade %s (paper_trade.auto_trade, LIVE - real money)",
-                 (f"{D:%a %b %d} decision, regular hours" if D.date() == now_ct.date() else
-                  f"catch-up of the {D:%a %b %d} decision") if session else f"{D:%a %b %d} evening")
+                 (f"Mon buys for {D:%a %b %d} (fresh pipeline)" if buy_session else
+                  (f"{D:%a %b %d} decision, regular hours" if D.date() == now_ct.date() else
+                   f"catch-up of the {D:%a %b %d} decision") if how == "session" else f"{D:%a %b %d} evening"))
     import paper_trade
     if session and not _wait_for_lock(FILL_LOCK):
         logging.warning("  a fill check has held its lock for 10 min - trade not started (retried by the next run)")
         failures.append("trade")
         return None, None
     try:
+        if buy_session:
+            logging.info("=== cancel the unfilled Friday limit buys (cancel_ah_buys) before Monday buys")
+            import cancel_ah_buys
+            try:
+                canceled, still_open = cancel_ah_buys.cancel_due()
+            except Exception as e:
+                canceled, still_open = [], [f"error: {e}"]
+            for r in canceled:
+                logging.info("  %-6s %s", r["symbol"], r["status"])
+            if still_open:
+                logging.warning("  cancel not confirmed (%s) - Monday buys wait for the next run", ", ".join(still_open))
+                failures.append("trade")
+                return None, None
+            logging.info("=== finish any leftover Friday SELLs before Monday buys")
+            try:
+                left = paper_trade.complete_unfilled_orders()
+                if left is not None and not left.empty:
+                    for r in left.itertuples():
+                        logging.info("  %s %-6s %s shares -> %s", r.Side, r.Symbol, r.Shares, r.Status)
+            except Exception as e:
+                logging.warning("  leftover fill before buys failed: %s - continuing to plan buys", e)
         try:
-            _orders, meta, results = paper_trade.auto_trade(target="auto", decision=D, session=session)
+            sells_only = (not buy_session) and paper_trade.buy_after_hm() is not None
+            _orders, meta, results = paper_trade.auto_trade(
+                target="auto", decision=D, session=session, sells_only=sells_only,
+                buys_only=buy_session, defer_buys=False if buy_session else None)
         except Exception as e:
             logging.warning("  trade failed: %s", e)
             failures.append("trade")
@@ -1246,7 +1321,7 @@ def _trade(D, how, failures, state, clock, ckpt):
         st_, side = results["Status"].astype(str), results["Side"]
         n_fail = int(st_.str.startswith("FAILED").sum())
         n_fail_sell = int(((st_.str.startswith("FAILED")) & (side.astype(str).str.upper() == "SELL")).sum())
-        n_sent = int((~st_.str.startswith(("SKIP", "FAILED"))).sum())
+        n_sent = int((~st_.str.startswith(("SKIP", "FAILED", "WAITING"))).sum())
         ledger_ok = bool(meta.get("ledger_saved", True))
         logging.info("  trade: %d buys, %d sells, %d skipped, %d failed, %d submitted/staged (target=%s, as_of=%s, "
                      "ledger_saved=%s) -> Reports/live_orders_log.csv",
@@ -1254,7 +1329,20 @@ def _trade(D, how, failures, state, clock, ckpt):
                      int(st_.str.startswith("SKIP").sum()), n_fail, n_sent, meta["source"], meta["as_of"], ledger_ok)
         # Mark decision done only when the sleeve ledger saved (if any) and no critical SELL failed.
         # FAILED rows are staged for the 9 AM fill-check; a missing ledger must not look "done".
-        if not ledger_ok:
+        if buy_session:
+            if not ledger_ok:
+                logging.warning("  Monday buys for %s NOT marked done - sleeve ledger save failed", D.date())
+                failures.append("trade")
+            elif n_fail_sell:
+                logging.warning("  Monday buys for %s NOT marked done - %d SELL submit(s) FAILED", D.date(), n_fail_sell)
+                failures.append("trade_partial")
+            else:
+                state.update(update_state(buys_pending_for="", buys_done_for=D.date().isoformat(),
+                                          **({"last_trade_at": clock()} if n_sent else {})))
+                logging.info("  Monday buys for %s done (buys_done_for) - pipeline list sent", D.date())
+                if n_fail:
+                    failures.append("trade_partial")
+        elif not ledger_ok:
             logging.warning("  decision %s NOT marked done - sleeve ledger save failed", D.date())
             failures.append("trade")
         elif n_fail_sell:
@@ -1264,9 +1352,15 @@ def _trade(D, how, failures, state, clock, ckpt):
             if n_sent:
                 state.update(update_state(last_trade_at=clock()))
         else:
-            state.update(update_state(last_decision=D.date().isoformat(),
-                                      **({"last_trade_at": clock()} if n_sent else {})))
-            logging.info("  decision %s done (run_state last_decision) - it never runs again", D.date())
+            done = {"last_decision": D.date().isoformat()}
+            if n_sent:
+                done["last_trade_at"] = clock()
+            if paper_trade.buy_after_hm() is not None:
+                done["buys_pending_for"] = D.date().isoformat()
+                logging.info("  decision %s sells done - buys wait for Mon pipeline (buys_pending_for)", D.date())
+            else:
+                logging.info("  decision %s done (run_state last_decision) - it never runs again", D.date())
+            state.update(update_state(**done))
             if n_fail:
                 failures.append("trade_partial")
         if session and n_sent:
@@ -1279,10 +1373,41 @@ def _trade(D, how, failures, state, clock, ckpt):
             except Exception as e:                          # still pending (send_now): the fill-check job retries
                 logging.warning("  sending failed: %s - the orders stay in Reports/live_pending_orders.json", e)
                 failures.append("send_now")
+        if meta.get("deferred_buys") and D.date() == now_ct.date():
+            _friday_limit_buys(D, meta, failures)
         return results, meta
     finally:
         if session:
             release_trade_lock(FILL_LOCK)
+
+def _friday_limit_buys(D, meta, failures):
+    """Decision day with buy_after: once the SELLs settle (bounded wait), every planned BUY as a GTC + extended-hours
+    limit WINNER['buy_limit_discount'] below the live price, sized on the freed cash; unfilled ones are canceled at the
+    next session's 8:30 AM CT (cancel_ah_buys), 5 min before the Monday buys."""
+    import backtest_engine as be
+    import paper_trade
+    import place_ah_buys
+    from alpaca.trading.enums import OrderSide, QueryOrderStatus
+    from alpaca.trading.requests import GetOrdersRequest
+    rows, disc = meta["deferred_buys"], be.WINNER["buy_limit_discount"]
+    cancel_at = paper_trade.next_buy_open(D.date()) - timedelta(minutes=5)
+    logging.info("=== %d limit buys %.1f%% below the live price (GTC + extended hours, canceled %s CT if unfilled)",
+                 len(rows), disc * 100, cancel_at.strftime("%a %b %d %-I:%M %p"))
+    try:
+        client = paper_trade.paper_trading_client()
+        sells = client.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN, side=OrderSide.SELL))
+        paper_trade._wait_for_terminal_all(client, [str(o.id) for o in sells])
+        live = paper_trade.current_prices([r["symbol"] for r in rows])
+        meta["friday_buys"] = place_ah_buys.place_limit_buys(
+            client, [{**r, "ref": live.get(r["symbol"]) or r["price"]} for r in rows], disc, cancel_at, "live-gtc")
+    except Exception as e:
+        logging.warning("  Friday limit buys failed: %s - Monday 8:35 buys the list with the cash on hand", e)
+        failures.append("friday_buys")
+        return
+    for r in meta["friday_buys"]:
+        logging.info("  BUY %-6s %s @ $%.2f -> %s", r["symbol"], r["qty"], r["limit"], r["status"])
+    if any(r["status"].startswith("FAILED") for r in meta["friday_buys"]):
+        failures.append("friday_buys")
 
 def _wait_for_lock(path, minutes=10):
     """Take the lock at `path`, waiting up to `minutes` for a running holder (e.g. a fill check) to finish."""
@@ -1309,7 +1434,7 @@ def _pipeline(a, now, run_id, saved_argv, mode, why, steps, skip, state, log_pat
         if name in skip:
             logging.info("=== %s: skipped (%s)", name, skip[name])
             continue
-        if name == "main" and how != "session":            # a daytime catch-up uses the last complete bar
+        if name == "main" and how not in ("session", "buy"):  # catch-up / Mon buys use the last complete bar
             wait_for_final_bar("full" if how == "evening" else mode)
         if name == "fundamentals":
             state.update(update_state(last_fundamentals_date=now.date().isoformat()))
@@ -1425,6 +1550,8 @@ def _hm(t):
 
 def run_label(D, how, now_ct=None):
     """Plain name of the run for the run log: 'Wed check', 'Fri rebalance', 'Catch-up: Fri Oct 2 rebalance', 'Data refresh'."""
+    if how == "buy" and D is not None:
+        return f"Mon buys: {D:%a %b} {D.day} rebalance"
     if D is None or how not in ("evening", "session"):
         return "Data refresh"
     import backtest_engine as be
@@ -1451,8 +1578,9 @@ def finished_text(label, end, ran, failures, trade_run, how, trades, sent_now=No
     moved = "yes"
     if not trade_run:
         moved, money = "no", "Data refresh only - no trades, no money moved."
-    elif how == "session" and _count_sides(sent_now, "^COMPLETED"):
-        money = (f"{'Catch-up orders' if label.startswith('Catch-up') else 'Orders'} sent as limit orders at the live bid/ask (sells first): "
+    elif how in ("session", "buy") and _count_sides(sent_now, "^COMPLETED"):
+        money = (f"{'Monday buy orders' if how == 'buy' or label.startswith('Mon buys') else ('Catch-up orders' if label.startswith('Catch-up') else 'Orders')} "
+                 f"sent as limit orders at the live bid/ask (sells first): "
                  f"{_count_sides(sent_now, '^COMPLETED')} - money moves as they fill; any rest goes out at 9 AM CT.")
     elif _count_sides(trades, "^submitted"):
         money = (f"Orders sent: {_count_sides(trades, '^(submitted|STAGED)')} - money moves as they fill; small "

@@ -55,7 +55,27 @@ def superseded(when, done):
 check("Fri 10/2 3:40 PM: the rebalance runs in the evening", gate("2026-10-02 15:40", "2026-09-30") == ("2026-10-02", "evening"))
 check("Fri 10/2 8 PM (extended hours over): waits for Monday", gate("2026-10-02 20:00", "2026-09-30") == ("2026-10-02", "wait"))
 check("Sat 10/3: waits for the Monday open (no weekend orders)", gate("2026-10-03 11:00", "2026-09-30") == ("2026-10-02", "wait"))
-check("Mon 10/5 8:45 AM: still waits (catch-up from 9:00 AM CT)", gate("2026-10-05 08:45", "2026-09-30") == ("2026-10-02", "wait"))
+check("Mon 10/5 8:29 AM: still waits (session from 8:30 AM CT open)", gate("2026-10-05 08:29", "2026-09-30") == ("2026-10-02", "wait"))
+check("Mon 10/5 8:35 AM: Friday catch-up in regular hours (open + deferred-buy window)",
+      gate("2026-10-05 08:35", "2026-09-30") == ("2026-10-02", "session"))
+# Deferred Monday buys (Friday already sold): pipeline + buy, not Friday's staged list
+_ba = be.WINNER.get("buy_after")
+be.WINNER["buy_after"] = (8, 35)
+def buy_gate(when, pending, done_buys=""):
+    D, how, why = ra.buy_after_gate(t(when), {"buys_pending_for": pending, "buys_done_for": done_buys,
+                                              "last_decision": pending})
+    return (D.date().isoformat() if D is not None else None), how, why
+check("Mon 10/5 8:34: deferred buys wait for 8:35",
+      buy_gate("2026-10-05 08:34", "2026-10-02")[1] == "wait")
+check("Mon 10/5 8:35: deferred buys = pipeline + buy",
+      buy_gate("2026-10-05 08:35", "2026-10-02")[:2] == ("2026-10-02", "buy"))
+check("Mon 10/5 8:35: already bought -> nothing",
+      buy_gate("2026-10-05 08:35", "2026-10-02", done_buys="2026-10-02")[:2] == (None, None))
+check("no buys_pending -> nothing", buy_gate("2026-10-05 08:35", "")[:2] == (None, None))
+if _ba is None:
+    be.WINNER.pop("buy_after", None)
+else:
+    be.WINNER["buy_after"] = _ba
 check("Mon 10/5 9:30 AM: caught up now with market orders", gate("2026-10-05 09:30", "2026-09-30") == ("2026-10-02", "session"))
 check("Mon 10/5 2:20 PM: Friday still caught up (before Monday's 2:30 PM slot)", gate("2026-10-05 14:20", "2026-09-30") == ("2026-10-02", "session"))
 check("Mon 10/5 2:40 PM: too close to Monday's slot for Friday -> Monday's check runs instead, in market hours ...",

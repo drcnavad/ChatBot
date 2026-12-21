@@ -27,7 +27,7 @@ stock_symbols = [s for s, e in SYMBOLS.items() if e.get("tradable")]
 # do_not_buy: never bought or topped up (on Friday its slot goes to the next eligible stock, down to rank 20).
 # do_not_sell: never sold or trimmed (at a rebalance too). The earnings-day stop skips it too.
 # SHOP kept (Chirag); LYV blocked Oct 28, 2026 (Chirag): high valuation, fwd P/E ~91.
-do_not_buy = ['PANW', 'SHOP', 'LYV', 'EL', 'ANF', 'CRL', 'APA', 'SWK', 'HAS', 'ULTA']   # AMD, ARM, BE, TSLA, VRT removed by Chirag Nov 4, 2026; EL, ANF, CRL, APA, SWK, HAS, ULTA added Dec 9, 2026 (Chirag): repeated losses in trade audit; BIIB, REGN added Dec 9, 2026 and removed again Dec 11, 2026 (Chirag: healthcare AI research names are back in the list)
+do_not_buy = ['PANW', 'SHOP', 'LYV', 'EL', 'ANF', 'CRL', 'APA', 'SWK', 'HAS', 'ULTA', 'MPWR']   # AMD, ARM, BE, TSLA, VRT removed by Chirag Nov 4, 2026; EL, ANF, CRL, APA, SWK, HAS, ULTA added Dec 9, 2026 (Chirag): repeated losses in trade audit; BIIB, REGN added Dec 9, 2026 and removed again Dec 11, 2026 (Chirag: healthcare AI research names are back in the list)
 do_not_sell = []  # APA removed Nov 4, 2026 (Chirag); the list stays for later use
 # Defensive sleeve of Oct 15, 2026 (LMT, NOC, ABBV, KO; PFE dropped Oct 19). Live RS short-term dropped it Oct 29, 2026
 # (Chirag: top 10 only). Kept only for the other pinned forward-test 'Now' paper lines (forward_test NOW sleeve=True).

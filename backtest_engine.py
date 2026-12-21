@@ -102,6 +102,13 @@ WINNER = {
     "halves": True,
     # Rebalance: every pick is brought back to its weight unless it is within 1 point of it (paper_trade.NO_TRADE_BAND = this).
     "rebalance_band": 0.01,
+    # Live execution (Chirag, Dec 21, 2026): at the Friday decision slot the sells go out, then every planned buy as a
+    # GTC + extended-hours limit buy_limit_discount below the live price (works after hours / over the weekend).
+    # Unfilled ones are canceled at the next session's 8:30 AM CT; at buy_after (8:35 AM CT) run_all re-runs the
+    # pipeline and buys the fresh top 10 with the cash left, at the live bid/ask (no sells).
+    # Paper forward_test still marks the Friday close.
+    "buy_after": (8, 35),
+    "buy_limit_discount": 0.01,
 }
 
 TRADABLE = list(sector_mapping.tradable_symbols)

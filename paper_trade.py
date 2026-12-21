@@ -11,11 +11,12 @@ from Nov 4, 2026; equal 10/21/63 + no sector cap from Dec 18). do_not_buy, manua
 earnings-day stop sales (earnings_stop.py) are never bought; do_not_sell is never sold. Without sleeves
 (WINNER['sleeves'] None) plan_orders brings the account to one target list: current = Strategy_Weight,
 provisional = Provisional_Weight, auto = provisional on a rebalance day, else hold.
-auto_trade() (run_all.py --trade) checks the signal files are fresh, then sends sells first and whole-share limit orders at
-the live quote (extended-hours DAY limits after the close; regular-hours limits for a daytime catch-up); fractional rests
-and orders staged after 7 PM CT go to Reports/live_pending_orders.json, which complete_unfilled_orders()
-(run_all.py --fill-check, 9 AM CT) sends. Sends are idempotent (client order ids + the pending file). Every event is a
-Reports/run_log.csv row.
+auto_trade() (run_all.py --trade): on the Friday decision, SELLs go out at the decision slot, then every planned BUY
+as a GTC + extended-hours limit WINNER['buy_limit_discount'] below the live price (place_ah_buys; canceled at 8:30 AM
+CT next session). At WINNER['buy_after'] (8:35 AM CT) run_all re-runs the pipeline and buys the fresh list with the
+cash left (buys only, live bid/ask). Fractional rests and past-7 PM CT leftovers go to
+Reports/live_pending_orders.json; complete_unfilled_orders() (run_all.py --fill-check) sends what is ready.
+Sends are idempotent (client order ids + the pending file). Every event is a Reports/run_log.csv row.
 """
 import argparse
 import json
@@ -56,11 +57,35 @@ MAX_SPREAD = 0.005         # a quote with a spread over 0.5% of the mid price is
 QUOTE_MAX_AGE_SECS = 60    # a quote older than 60 seconds is stale (not traded)
 QUOTE_TRIES = 3            # a missing / stale / wide quote is asked again twice, 2 seconds apart ...
 QUOTE_RETRY_SECS = 2       # ... then the order is skipped and carried to the next business day's 9 AM CT fill check
+QUOTE_SAME_DAY_UNTIL = (14, 0)  # before 2 PM CT a bad quote instead waits for the next 30-min fill check today (open spreads)
 LIMIT_WAIT_SECS = 20       # market hours: a limit not filled after 20 s is canceled and replaced ONCE at a fresh quote
 LIMIT_POLL_SECS = 2        # how often the order status is read while waiting
 
 # ----------------------------------------------------------------------------- run log, terminal formatting, data freshness
 from run_all import log_event                # noqa: E402  one plain row per event in Reports/run_log.csv
+
+
+def buy_after_hm():
+    """(hour, minute) CT when deferred decision BUYs may send, from WINNER['buy_after']; None = no deferral."""
+    import backtest_engine as be
+    ba = be.WINNER.get("buy_after")
+    if not ba or len(ba) != 2:
+        return None
+    return int(ba[0]), int(ba[1])
+
+
+def next_buy_open(after_date, tz=None):
+    """Next trading day's buy_after slot (tz-aware CT) strictly after calendar date `after_date`, or None if buys are not deferred."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import backtest_engine as be
+    hm = buy_after_hm()
+    if hm is None:
+        return None
+    tz = tz or ZoneInfo("America/Chicago")
+    d = be.next_sessions(pd.Timestamp(after_date).normalize(), 1)[0]
+    return datetime(d.year, d.month, d.day, hm[0], hm[1], tzinfo=tz)
+
 
 def _fmt_shares(q):
     """'4', '0.82', '1.05' - share counts for the run log (2 decimals max). Pure."""
@@ -1208,7 +1233,7 @@ def _read_buying_power(client):
         return None
     return bp if math.isfinite(bp) and bp >= 0 else None
 
-def _stage_orders_for_morning(orders_df, positions, record, reason):
+def _stage_orders_for_morning(orders_df, positions, record, reason, extra=None):
     """Stage order rows for the morning fill-check instead of submitting them.
 
     Used when BUYs cannot be safely sized in the evening (SELLs did not settle in
@@ -1217,6 +1242,7 @@ def _stage_orders_for_morning(orders_df, positions, record, reason):
     as regular-hours limit orders after the SELLs complete, with its own
     affordability check. This keeps a transient evening condition from permanently
     shrinking the BUY plan (Bug 1) or submitting oversized BUYs (Bug 2).
+    `extra`: optional dict merged into each staged entry (e.g. send_now).
     Returns a results DataFrame with STAGED statuses.
     """
     cols = ["Symbol", "Side", "Shares", "Order_ID", "Status"]
@@ -1233,6 +1259,8 @@ def _stage_orders_for_morning(orders_df, positions, record, reason):
             continue
         entry = {"symbol": r.Symbol, "side": r.Side, "qty": qty,
                  "limit_price": limit_price, "order_id": None, "exit": is_exit}
+        if extra:
+            entry.update(extra)
         staged.append(entry)
         if record is not None:
             record(entry)  # incremental: a crash still leaves these staged
@@ -1391,8 +1419,8 @@ def record_pending_order(entry, meta, pending_path=PENDING_ORDERS_JSON):
                "target_source": (pend.get("target_source") if isinstance(pend, dict) else None) or meta.get("source"),
                "as_of": (pend.get("as_of") if isinstance(pend, dict) else None) or meta.get("as_of"),
                "orders": orders_list}
-    if meta.get("session") or (isinstance(pend, dict) and pend.get("send_now")):
-        payload["send_now"] = True        # a daytime catch-up: the fill check sends these at once (not next morning)
+    if meta.get("send_now") or entry.get("send_now") or (isinstance(pend, dict) and pend.get("send_now")):
+        payload["send_now"] = True
     os.makedirs(os.path.dirname(pending_path), exist_ok=True)
     tmp = pending_path + ".tmp"
     with open(tmp, "w") as f:
@@ -1563,10 +1591,17 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
             print(f"WARNING: could not save completion marks ({e}) - broker order ids still prevent duplicates")
 
     def _quote_skip(o, sym, side, q_qty, oid, q):
-        """Bad quote: nothing is sent. The first time, the row waits for the next business day's 9 AM CT check (its
-        one retry slot); a bad quote at that check (or when the next decision comes before it) goes to _retry."""
-        day = _next_9am(o, pend)
+        """Bad quote: nothing is sent. Before QUOTE_SAME_DAY_UNTIL the row waits for the next fill check today (wide
+        spreads right after the open settle within minutes). Later, the row waits for the next business day's 9 AM CT
+        check (its one retry slot); a bad quote at that check (or when the next decision comes before it) goes to _retry."""
         px[len(results)] = _price_cols(q, side)
+        now = _today_ct()
+        if not o.get("retry_on") and (now.hour, now.minute) < QUOTE_SAME_DAY_UNTIL:
+            results.append((sym, side, q_qty, oid, f"SKIPPED for now (bad quote: {q['skip']}) - tried again at "
+                                                   f"the next fill check today (every 30 min)"))
+            to_retry.append(o)
+            return
+        day = _next_9am(o, pend)
         if day is not None and not o.get("retry_on"):
             o["retry_on"] = day.date().isoformat()
             results.append((sym, side, q_qty, oid, f"SKIPPED for now (bad quote: {q['skip']}) - tried again "
@@ -2184,8 +2219,14 @@ def _past_evening_cutoff(now=None):
     cutoff = EARLY_CLOSE_SUBMIT_CUTOFF_CT if be.is_early_close(now.date()) else EVENING_SUBMIT_CUTOFF_CT
     return now.strftime("%H:%M") >= cutoff
 
-def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=None, session=False, passive=False):
+def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=None, session=False, passive=False,
+               sells_only=False, defer_buys=None, buys_only=False):
     """Full auto flow for the pipeline: pull LIVE positions + equity, plan, optionally submit.
+
+    sells_only: stage/submit SELLs only (Friday with buy_after); the planned BUYs are returned in meta['deferred_buys']
+      for run_all to send as GTC limit buys below the live price (place_ah_buys).
+    buys_only: stage BUYs only, sized from the cash on hand (Monday 8:35 rebalance with the fresh list).
+    defer_buys: None = follow WINNER['buy_after']; False = send buys now (Monday buy session); True = force defer.
 
     - Pulls current stock positions, equity, cash and buying power from the Alpaca LIVE account.
     - Plans orders with source=target (default "auto"). On the Friday rebalance every target pick
@@ -2299,7 +2340,7 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
     # Cap BUY spending at buying power (margin is disabled on the account). SELLs go first, so
     # their proceeds count here; the sequenced submit / morning fill check re-cap BUYs at the
     # actual post-sell buying power.
-    planned_sells = orders.loc[orders["Side"] == "SELL", "Est_Value"].sum()
+    planned_sells = 0.0 if buys_only else orders.loc[orders["Side"] == "SELL", "Est_Value"].sum()
     # Cap BUY spending at the live quote (when we have one) so a run-up vs the decision-bar
     # price cannot overshoot buying power. Share counts stay at the decision size unless cut here.
     cap_src = orders.copy()
@@ -2332,6 +2373,17 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
     cols = ["Symbol", "Side", "Shares", "Order_ID", "Status"]
     drop_superseded_orders(pending_path=PENDING_ORDERS_JSON)
     defer = session or _past_evening_cutoff()
+    want_defer = (buy_after_hm() is not None) if defer_buys is None else bool(defer_buys)
+    if sells_only:
+        want_defer = True
+    buy_open = None
+    if want_defer:
+        # Friday sells now; Monday 8:35 re-runs the pipeline and buys the fresh list (not Friday's staged qtys).
+        day0 = pd.Timestamp(decision).date() if decision is not None else _today_ct().date()
+        buy_open = next_buy_open(day0)
+        if buy_open is not None and sells_only:
+            print(f"  Split rebalance: SELLs now, then BUYs as GTC limits below the live price; "
+                  f"{buy_open:%a %b %d %-I:%M %p} CT re-runs the pipeline and buys with the cash left")
     # One broker client for reconciliation + submission (not needed when staging past 7 PM).
     client, date_str, broker_submitted = None, None, set()
     if not defer:
@@ -2358,17 +2410,55 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
     dup_rows += [(r.Symbol, "BUY", r.Shares, None, f"SKIPPED: over the {MAX_ORDER_PCT:.0%} of equity order cap")
                  for r in refused.itertuples()]
     orders_to_send = orders.loc[keep_idx]
+    sells = orders_to_send[orders_to_send["Side"] == "SELL"]
+    buys = orders_to_send[orders_to_send["Side"] == "BUY"]
+    if sells_only and len(buys):
+        meta["deferred_buys"] = [{"symbol": str(r.Symbol).upper(), "qty": float(r.Shares), "price": float(r.Price)}
+                                 for r in buys.itertuples()]
+        dup_rows += [(r.Symbol, "BUY", r.Shares, None,
+                      "SKIPPED here: sent after the sells as a GTC limit below the live price")
+                     for r in buys.itertuples()]
+        buys = buys.iloc[0:0]
+        orders_to_send = sells
+    if buys_only and len(sells):
+        dup_rows += [(r.Symbol, "SELL", r.Shares, None, "SKIPPED: Monday buys only (sells happen on Friday)")
+                     for r in sells.itertuples()]
+        sells = sells.iloc[0:0]
+        orders_to_send = buys
+
+    def _record(entry, send_meta):
+        record_pending_order(entry, send_meta, PENDING_ORDERS_JSON)
+
     if defer:
-        # Extended hours are over: submit nothing now. Stage the planned orders so the
-        # morning fill check sends them as regular-hours fractional limit orders.
-        staged = _stage_orders_for_morning(
-            orders_to_send, positions, lambda e: record_pending_order(e, meta, PENDING_ORDERS_JSON),
-            ("STAGED for regular-hours limit orders now"
-             + ("" if decision is not None and pd.Timestamp(decision).date() == _today_ct().date() else " (catch-up)"))
-            if session
-            else "STAGED for morning market (past 7 PM CT - not submitted)")
+        # Session / past-7PM: stage orders. With buy_after sells_only: SELLs send_now; BUYs not staged.
+        parts = []
+        if want_defer and buy_open is not None and sells_only:
+            sell_meta = {**meta, "send_now": True, "session": False}
+            if len(sells):
+                parts.append(_stage_orders_for_morning(
+                    sells, positions, lambda e: _record(e, sell_meta),
+                    "STAGED for regular-hours SELLs now (then the BUYs as GTC limits)",
+                    extra={"send_now": True}))
+        else:
+            # No buy deferral: stage everything for immediate send_now (session) or next morning (past 7 PM).
+            stage_meta = {**meta, "send_now": bool(session)}
+            why = (("STAGED for regular-hours limit orders now"
+                    + ("" if decision is not None and pd.Timestamp(decision).date() == _today_ct().date()
+                       else " (catch-up)"))
+                   if session else "STAGED for morning market (past 7 PM CT - not submitted)")
+            parts.append(_stage_orders_for_morning(
+                orders_to_send, positions, lambda e: _record({**e, **({"send_now": True} if session else {})}, stage_meta),
+                why, extra={"send_now": True} if session else None))
+        staged = concat_rows(parts) if parts else pd.DataFrame(columns=cols)
         extra = pd.DataFrame(dup_rows, columns=cols) if dup_rows else pd.DataFrame(columns=cols)
         results = staged if extra.empty else concat_rows([staged, extra])
+    elif want_defer and buy_open is not None and sells_only:
+        # Extended-hours decision: submit SELLs now; BUYs wait for Monday pipeline (not staged).
+        def _sell_rec(entry):
+            _record({**entry, "send_now": True}, {**meta, "send_now": True})
+        sell_results = submit_paper_extended(sells, positions=positions, record=_sell_rec,
+                                             client=client, order_date=date_str, passive=passive) if len(sells) else pd.DataFrame(columns=cols)
+        results = concat_rows([sell_results] + ([pd.DataFrame(dup_rows, columns=cols)] if dup_rows else []))
     else:
         def _recorder(entry):
             record_pending_order(entry, meta, PENDING_ORDERS_JSON)  # incremental: a crash still leaves these recorded

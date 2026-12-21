@@ -121,7 +121,7 @@ try:
     check("missed decision: ONE warning row while it waits (no repeat on every launchd run)",
           len(rows) == 1 and rows[0]["run"] == "Missed decision" and rows[0]["status"] == "warning"
           and rows[0]["money_moved"] == "no" and "Fri Oct 02 full rebalance did not run at its 2:30 PM CT slot" in rows[0]["message"]
-          and "Mon Oct 05 9:00 AM CT" in rows[0]["message"], rows)
+          and "Mon Oct 05 8:30 AM CT" in rows[0]["message"], rows)
     check("missed decision: every launchd run still ends with its 'idle:' line (the watchdog stays quiet)",
           all(x.startswith("idle:") for x in outs), outs)
     check("missed decision: remembered in run_state (last_missed_notice)", json.load(open(state_path)).get("last_missed_notice") == "2026-10-02")

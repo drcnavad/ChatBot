@@ -199,14 +199,29 @@ for t in (9 * 60 + 30, 10 * 60):
 check("still stale at the 3rd check: dropped (gave up), never sent", not b.submitted and not db.exists(p)
       and "gave up" in status_of(res, "STL"), status_of(res, "STL"))
 
-# a Friday-evening row that meets a bad quote at Mon 9 AM: Tuesday 9 AM is after the Mon 2:30 decision -> normal retries
+# a Friday-evening row that meets a bad quote at Mon 9 AM: retried at the next fill check today, not carried to Tuesday
 Q.quotes["MON"] = [WIDE]
 b = Broker()
 p = pending([{"symbol": "MON", "side": "BUY", "qty": 2}], send_now=False, recorded_at="2026-10-02T15:31:00-05:00")
 NOW[0] = datetime(2026, 10, 5, 9, 0, tzinfo=CT)
 res = run(b, p)
-check("Friday's leftover, bad quote Mon 9 AM: not carried to Tuesday (Mon 2:30 decision first) - retried in 30 min",
-      not b.submitted and "try 1 of 3" in status_of(res, "MON") and not left(p)[0].get("retry_on"), status_of(res, "MON"))
+check("Friday's leftover, bad quote Mon 9 AM: kept for the next fill check today (no retry_on, no try counted)",
+      not b.submitted and "next fill check today" in status_of(res, "MON") and not left(p)[0].get("retry_on")
+      and not left(p)[0].get("tries"), status_of(res, "MON"))
+
+# Monday 8:35 buy at the open: wide spread -> retried 30 min later the same day (not Tuesday 9 AM)
+Q.quotes["OPN"] = [WIDE] * pt.QUOTE_TRIES + [GOOD]
+b = Broker()
+p = pending([{"symbol": "OPN", "side": "BUY", "qty": 3}], recorded_at="2026-10-05T08:35:00-05:00")
+NOW[0] = datetime(2026, 10, 5, 8, 35, tzinfo=CT)
+res = run(b, p)
+check("Mon 8:35 wide open spread: nothing sent, kept for today's next check",
+      not b.submitted and "next fill check today" in status_of(res, "OPN") and not left(p)[0].get("retry_on"),
+      status_of(res, "OPN"))
+NOW[0] = datetime(2026, 10, 5, 9, 5, tzinfo=CT)
+res = run(b, p)
+check("Mon 9:05: spread settled -> bought the same day",
+      [(x.symbol, x.qty) for x in b.submitted] == [("OPN", 3)] and not db.exists(p), status_of(res, "OPN"))
 
 # ------------------------------------------------------------------ partial fill -> cancel + replace once at a fresh quote
 NOW[0] = datetime(2026, 10, 2, 14, 45, tzinfo=CT)
