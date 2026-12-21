@@ -18,8 +18,8 @@ Keys live in `.env` (`ALPACA_LIVE_KEY_ID` / `ALPACA_LIVE_SECRET_KEY`, never prin
   sector until Dec 17, 2026; both changed by Chirag on Dec 17, effective Fri Dec 18), top 10 equal weight (~9.9% each),
   99% invested; Friday decision at 2:30 PM CT (Thursday on a holiday): sells then, and every planned buy as a GTC +
   extended-hours limit 1% below the live price (canceled 8:30 AM CT next trading day if unfilled); 8:35 AM CT
-  re-runs the pipeline for a fresh list and buys it with the cash left at the bid/ask (no sells; weekend/manual buys
-  reduce what is left);
+  re-runs the pipeline, re-ranks on the live prices and buys that top 10 with the cash left at the bid/ask (no sells;
+  weekend/manual buys reduce what is left; every retry re-checks the live top 10 first);
   no Mon-Thu decisions. A stock more
   than 15% above its 10-day average is not newly bought (held ones kept, not topped up; leftover target weight stays
   cash); blocked picks are replaced down to rank 20. (Through Nov 30 the stretch rule used the 20-day average; the

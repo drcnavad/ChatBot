@@ -307,6 +307,27 @@ check("buying power: never more than the cash at the limit price", spent <= 1000
 check("buying power: BBB's rest 2.11 waits for the next fill check", [(r["symbol"], r["qty"]) for r in left(p)] == [("BBB", 2.11)],
       left(p))
 
+# ------------------------------------------------------------------ Monday buys (rerank): live top 10 re-checked before buying
+import sleeves  # noqa: E402
+real_live_book = sleeves.live_book
+sleeves.live_book = lambda day=None: {"AAA"}
+b = Broker()
+p = pending([{"symbol": "AAA", "side": "BUY", "qty": 2, "rerank": True},
+             {"symbol": "BBB", "side": "BUY", "qty": 2, "rerank": True},
+             {"symbol": "CCC", "side": "BUY", "qty": 2}])
+res = run(b, p)
+check("rerank: still in the live top 10 -> bought; plain row untouched by the re-rank",
+      sorted(x.symbol for x in b.submitted) == ["AAA", "CCC"], [x.symbol for x in b.submitted])
+check("rerank: out of the live top 10 -> dropped (not retried)",
+      "no longer in the live top 10" in status_of(res, "BBB") and "BBB" not in [r["symbol"] for r in left(p)])
+sleeves.live_book = lambda day=None: (_ for _ in ()).throw(RuntimeError("no quotes"))
+b = Broker()
+p = pending([{"symbol": "AAA", "side": "BUY", "qty": 2, "rerank": True}])
+res = run(b, p)
+check("rerank failed -> nothing bought, row kept for the next check",
+      not b.submitted and [r["symbol"] for r in left(p)] == ["AAA"], status_of(res, "AAA"))
+sleeves.live_book = real_live_book
+
 # ------------------------------------------------------------------ after hours: whole shares, extended hours, quote-priced
 Q.quotes.update({"EXT": [WIDE]})
 b = Broker(positions={"SSS": 3.5})

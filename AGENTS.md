@@ -24,7 +24,7 @@ Source of truth: `backtest_engine.WINNER` + `sleeves.py`.
 
 - **Name:** Short-term relative strength, skip stretched buys (`forward_test.LIVE` = `LIVE_COOL` = `sleeves.STRATEGY["rs_short"]`).
 - **From Fri Dec 18, 2026:** equal weight 10/21/63-day RS, top 10, **no sector cap**, Friday rebalance only, no QQQ half-cash filter; do not newly buy a name >15% above its 10-day average (held kept, not topped up; replacements to rank 20).
-- **Orders:** Friday ~2:30 PM CT (decision bar) **sells**, then every planned **buy** as a GTC + extended-hours limit `WINNER["buy_limit_discount"]` (1%) below the live price (`run_all._friday_limit_buys` → `place_ah_buys.place_limit_buys`); unfilled ones canceled next session **8:30 AM CT** (`cancel_ah_buys`); Monday **8:35 AM CT** full pipeline again (fresh ranks) then **buys only** with the cash left at bid/ask (`WINNER["buy_after"]`); fill-check 9:00; `earnings_stop.py` 5% earnings-day stop when on.
+- **Orders:** Friday ~2:30 PM CT (decision bar) **sells**, then every planned **buy** as a GTC + extended-hours limit `WINNER["buy_limit_discount"]` (1%) below the live price (`run_all._friday_limit_buys` → `place_ah_buys.place_limit_buys`); unfilled ones canceled next session **8:30 AM CT** (`cancel_ah_buys`); Monday **8:35 AM CT** full pipeline again, then **re-ranks on the live prices** (`sleeves.live_inputs`: today as a provisional bar + rebalance day) and **buys only** that top 10 with the cash left at bid/ask (`WINNER["buy_after"]`); every later retry of those buys re-checks the live top 10 first (`rerank` rows → `sleeves.live_book`); fill-check 9:00; `earnings_stop.py` 5% earnings-day stop when on.
 - Paper `forward_test.STRATEGIES` are **never traded**. UI labels: `DISPLAY_NAMES`.
 
 Stock list: only `symbols.json` / `sector_mapping.py` via `manage_symbols.py`.
@@ -41,7 +41,7 @@ Stock list: only `symbols.json` / `sector_mapping.py` via `manage_symbols.py`.
 6. Dashboard → `app.py` + `dashboard/`  
 7. Ops → `run_all.py`, `pipeline_watchdog.py`, launchd, `trading_pause.py`
 
-Decision days use the ~2:30 PM CT bar (`keep_decision_bars`); sells go out then, followed by the 1%-below GTC limit buys. Next session 8:30 AM CT cancels the unfilled limits; 8:35 AM CT re-runs main+validate and buys the new list with the remaining cash (no sells).
+Decision days use the ~2:30 PM CT bar (`keep_decision_bars`); sells go out then, followed by the 1%-below GTC limit buys. Next session 8:30 AM CT cancels the unfilled limits; 8:35 AM CT re-runs main+validate, re-ranks on the live prices, and buys that top 10 with the remaining cash (no sells). Rule: **always re-rank right before any purchase** (Friday = the 2:30 bar; Monday and its retries = live prices).
 
 ---
 

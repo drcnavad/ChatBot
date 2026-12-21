@@ -103,6 +103,35 @@ def rebalance_inputs(day=None, inp=None):
     wk.loc[d] = True
     return d, {**inp, "weekly": wk}
 
+def live_inputs(day=None):
+    """(day, inputs, prices): the saved data plus session `day` (default today CT) as a provisional bar at the live prices
+    (paper_trade.current_prices), treated as a rebalance day - so a purchase ranks on the market now (Chirag, Dec 21,
+    2026: the Monday 8:35 AM CT buys and their retries re-rank first), not on Friday's 2:30 PM bar. Saves nothing."""
+    import forward_test as ft
+    import paper_trade as pt
+    d = pd.Timestamp(day if day is not None else pt._today_ct().date()).normalize()
+    sig = db.read_csv(ft.SIGNAL_CSV, usecols=ft.SIG_COLS, parse_dates=["Date"])
+    sig = sig[sig["Date"] < d]
+    bench = ft._read(ft.BENCH_CSV).assign(Date=lambda b: pd.to_datetime(b["Date"]))
+    bench = bench[bench["Date"] < d]
+    rows, brow = sig[sig["Date"] == sig["Date"].max()].copy(), bench.tail(1).copy()
+    bcols = [c for c in bench.columns if c != "Date"]
+    live = pt.current_prices(sorted(set(rows["Symbol"]) | set(bcols)))
+    rows["Date"], rows["Close"] = d, rows["Symbol"].map(live).fillna(rows["Close"])
+    brow["Date"] = d
+    for c in bcols:
+        brow[c] = live.get(c, brow[c].iloc[0])
+    inp = ft.strategy_inputs(pd.concat([sig, rows], ignore_index=True), None, None,
+                             pd.concat([bench, brow], ignore_index=True), bars=[])
+    d, inp = rebalance_inputs(d, inp)
+    return d, inp, live
+
+def live_book(day=None):
+    """Symbols in the live top-10 book right now (live_inputs), with the rank and stretch rules of plan()."""
+    d, inp, _ = live_inputs(day)
+    w = half_weights(HALVES[0], d, inp)
+    return set(w[w > 0].index)
+
 def half_weights(h, day, inp=None):
     """Half h's target *membership* on session `day` (Series; >0 = in the book). Live sizing ignores these values and uses equal invested/n."""
     import sector_mapping as sm

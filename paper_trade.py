@@ -13,8 +13,8 @@ earnings-day stop sales (earnings_stop.py) are never bought; do_not_sell is neve
 provisional = Provisional_Weight, auto = provisional on a rebalance day, else hold.
 auto_trade() (run_all.py --trade): on the Friday decision, SELLs go out at the decision slot, then every planned BUY
 as a GTC + extended-hours limit WINNER['buy_limit_discount'] below the live price (place_ah_buys; canceled at 8:30 AM
-CT next session). At WINNER['buy_after'] (8:35 AM CT) run_all re-runs the pipeline and buys the fresh list with the
-cash left (buys only, live bid/ask). Fractional rests and past-7 PM CT leftovers go to
+CT next session). At WINNER['buy_after'] (8:35 AM CT) run_all re-runs the pipeline, re-ranks on the live prices and buys
+that top 10 with the cash left (buys only, live bid/ask); each retry re-checks the live top 10 ('rerank' rows). Fractional rests and past-7 PM CT leftovers go to
 Reports/live_pending_orders.json; complete_unfilled_orders() (run_all.py --fill-check) sends what is ready.
 Sends are idempotent (client order ids + the pending file). Every event is a Reports/run_log.csv row.
 """
@@ -558,16 +558,16 @@ def latest_ranking(as_of, signal_csv=SIGNAL_CSV):
     return day.reset_index(drop=True)
 
 def plan_orders(source, account_size, positions=None, picks_csv=PICKS_CSV, signal_csv=SIGNAL_CSV,
-                min_value=1.0, fractional=False, decision=None, live_prices=None):
+                min_value=1.0, fractional=False, decision=None, live_prices=None, live_rank=False):
     """(orders, meta, targets) for any target source; used by the CLI and the live trade step. No broker calls.
     With WINNER['sleeves'] (live) 'auto' / 'provisional' go to plan_sleeve_orders. decision: see load_targets.
     live_prices {symbol: price}: size with these (a daytime catch-up) instead of the closes. 'hold' (a session that is no
-    decision) keeps every position unchanged."""
+    decision) keeps every position unchanged. live_rank: rank and size on today's live prices (Monday buys)."""
     import backtest_engine as be
     if be.WINNER.get("sleeves") and source in ("auto", "provisional"):
         # The live sleeve (sleeves.py; Friday rebalance only since Nov 4, 2026); replaces everything below.
         return plan_sleeve_orders(source, account_size, positions, picks_csv, signal_csv, decision,
-                                  live_prices, min_value, fractional)
+                                  live_prices, min_value, fractional, live_rank)
     targets, meta = load_targets(source, picks_csv, decision=decision)
     no_buy, no_sell = manual_list("buy"), manual_list("sell")
     positions = positions or {}
@@ -605,9 +605,10 @@ def plan_orders(source, account_size, positions=None, picks_csv=PICKS_CSV, signa
                         statuses=statuses, blocked=blocked, keep=no_sell), meta, targets
 
 def plan_sleeve_orders(source, account_size, positions=None, picks_csv=PICKS_CSV, signal_csv=SIGNAL_CSV,
-                       decision=None, live_prices=None, min_value=1.0, fractional=False):
+                       decision=None, live_prices=None, min_value=1.0, fractional=False, live_rank=False):
     """plan_orders with WINNER['sleeves'] (RS short-term / skip stretched; current rules from Fri Dec 18, 2026): sleeves.py trades
-    exactly as its forward-test line on this session.
+    exactly as its forward-test line on this session. live_rank: today as a rebalance on the live prices
+    (sleeves.live_inputs) - the Monday 8:35 AM CT buys pick the top 10 of the market now, not of Friday's bar.
     Returns (orders, meta, targets) like plan_orders; meta['sleeves'] = sleeves.plan info, meta['sleeve_ledger'] = the
     ledger auto_trade saves after sending the orders;
     targets = the account-level weights after the plan (display)."""
@@ -628,14 +629,21 @@ def plan_sleeve_orders(source, account_size, positions=None, picks_csv=PICKS_CSV
     if unpriced:
         print(f"  held but not in the stock list / signals: {', '.join(unpriced)} - pricing from market data")
         px.update(current_prices(unpriced))
-    if source == "auto" and not be.decision_kind(day):
+    inp = None
+    if live_rank:
+        d, inp, live = sleeves.live_inputs()
+        day = d.date().isoformat()
+        px.update(live)
+        meta.update(as_of=day, last_decision=day)
+        print(f"  Re-ranked on the live prices of {day} ({len(live)} quotes)")
+    elif source == "auto" and not be.decision_kind(day):
         return build_hold_orders(positions, px), {**meta, "source": "hold"}, pd.DataFrame(columns=["Symbol", "Weight", "Price"])
     # The live sleeve (sleeves.py; Friday rebalance only since Nov 4, 2026): targets from
     # forward_test.strategy_targets.
     no_buy = {**manual_list("buy"), **earnings_stop_blocked(as_of)}
     led = sleeves.load_ledger()
     orders, info = sleeves.plan(day, positions, account_size, px, no_buy=no_buy, no_sell=manual_list("sell"),
-                                fractional=fractional, min_value=min_value, ledger=led)
+                                fractional=fractional, min_value=min_value, ledger=led, inp=inp, rebalance=live_rank)
     orders = orders[ORDER_COLUMNS]
     meta.update(source="sleeve", sleeves=info, sleeve_ledger=info["ledger"])
     tab = sleeves.plan_table(info)
@@ -1758,6 +1766,7 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
     placed = []    # limit orders sent by this run (waited on, an unfilled one replaced once: _chase)
     sells_settled = False  # this run's SELLs were waited on before the first BUY affordability check
     reserved_buy_spend = 0.0  # estimated cost of BUY completions already submitted this run
+    live_top = None  # sleeves.live_book() for 'rerank' BUY rows, computed once per check
     bp_base = None  # buying power read ONCE after this run's SELLs settled (Alpaca already
     #                 lowers its figure for submitted buys, so re-reading AND subtracting
     #                 reserved_buy_spend would count every earlier BUY twice)
@@ -1790,6 +1799,22 @@ def complete_unfilled_orders(pending_path=PENDING_ORDERS_JSON, log_csv=ORDER_LOG
         if side == "BUY" and sym in stop_sold:
             results.append((sym, side, qty, oid, f"SKIPPED: {stop_sold[sym]} (dropped)"))
             continue
+        if side == "BUY" and o.get("rerank") and not oid:
+            # Monday buys: re-rank on the live prices right before buying (Chirag, Dec 21, 2026).
+            if live_top is None:
+                import sleeves
+                try:
+                    live_top = sleeves.live_book()
+                    print(f"  Re-ranked on the live prices: top 10 = {', '.join(sorted(live_top))}")
+                except Exception as e:
+                    live_top = e
+            if isinstance(live_top, Exception):
+                results.append((sym, side, qty, oid, f"WAITING: live re-rank failed ({live_top}) - kept for the next check"))
+                to_retry.append(o)
+                continue
+            if sym not in live_top:
+                results.append((sym, side, qty, oid, "SKIPPED: no longer in the live top 10 (re-ranked now; dropped)"))
+                continue
         if side == "SELL" and sym in keep:
             results.append((sym, side, qty, oid, f"SKIPPED: {keep[sym]} (dropped)"))
             continue
@@ -2327,7 +2352,7 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
     # live_prices are a fallback for names with no decision-bar close; sleeves.plan overwrites
     # with the decision-bar close whenever that bar exists, so share counts match the decision.
     orders, meta, targets = plan_orders(target, equity, positions, min_value=min_value, fractional=True,
-                                        decision=decision, live_prices=live)
+                                        decision=decision, live_prices=live, live_rank=buys_only)
     if meta.get("kept_outside"):
         print(f"  Kept outside the picks (do-not-sell / in profit + uptrend): {kept_text(meta['kept_outside'])} - the picks share the rest")
     if meta.get("sleeves"):
@@ -2446,9 +2471,9 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
                     + ("" if decision is not None and pd.Timestamp(decision).date() == _today_ct().date()
                        else " (catch-up)"))
                    if session else "STAGED for morning market (past 7 PM CT - not submitted)")
+            row_extra = {**({"send_now": True} if session else {}), **({"rerank": True} if buys_only else {})}
             parts.append(_stage_orders_for_morning(
-                orders_to_send, positions, lambda e: _record({**e, **({"send_now": True} if session else {})}, stage_meta),
-                why, extra={"send_now": True} if session else None))
+                orders_to_send, positions, lambda e: _record(e, stage_meta), why, extra=row_extra or None))
         staged = concat_rows(parts) if parts else pd.DataFrame(columns=cols)
         extra = pd.DataFrame(dup_rows, columns=cols) if dup_rows else pd.DataFrame(columns=cols)
         results = staged if extra.empty else concat_rows([staged, extra])
@@ -2543,7 +2568,8 @@ def auto_trade(target="auto", min_value=1.0, log_csv=ORDER_LOG_CSV, decision=Non
                       "so the next run can retry. Check the file.", details=str(e))
         try:   # the ranks this decision used, for the Strategy tab (display only; the orders are already sent)
             import decision_ranks
-            decision_ranks.save(meta["sleeve_ledger"].get("day"))
+            if not buys_only:   # Monday buys rank on live prices, not a saved decision bar
+                decision_ranks.save(meta["sleeve_ledger"].get("day"))
         except Exception as e:
             print(f"  Decision ranks not saved (display only): {type(e).__name__}: {e}")
     _print_header("EVENING LIVE TRADE COMPLETE")

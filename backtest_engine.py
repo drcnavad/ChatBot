@@ -105,7 +105,8 @@ WINNER = {
     # Live execution (Chirag, Dec 21, 2026): at the Friday decision slot the sells go out, then every planned buy as a
     # GTC + extended-hours limit buy_limit_discount below the live price (works after hours / over the weekend).
     # Unfilled ones are canceled at the next session's 8:30 AM CT; at buy_after (8:35 AM CT) run_all re-runs the
-    # pipeline and buys the fresh top 10 with the cash left, at the live bid/ask (no sells).
+    # pipeline, re-ranks on the live prices (sleeves.live_inputs) and buys that top 10 with the cash left, at the live
+    # bid/ask (no sells). Always re-rank right before a purchase (retries re-check the live top 10).
     # Paper forward_test still marks the Friday close.
     "buy_after": (8, 35),
     "buy_limit_discount": 0.01,

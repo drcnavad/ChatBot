@@ -123,11 +123,12 @@ def plan():
     return pd.DataFrame([{"Symbol": "AAA", "Side": "SELL", "Shares": 10, "Price": 100.0, "Est_Value": 1000.0, "Target_Shares": 0},
                          {"Symbol": "BBB", "Side": "BUY", "Shares": 5, "Price": 50.0, "Est_Value": 250.0, "Target_Shares": 5}])
 
-seen_bp = []
+seen_bp, seen_rank = [], []
 for k, v in dict(check_signal_freshness=lambda **k: "2026-12-18",
                  get_live_positions_and_equity=lambda: ({"AAA": 10}, 100000.0, 5000.0, 5000.0),
                  _past_evening_cutoff=lambda: True, current_prices=lambda s: {},
-                 plan_orders=lambda *a, **k: (plan(), {"source": "auto", "as_of": "2026-12-18"}, pd.DataFrame()),
+                 plan_orders=lambda *a, **k: (seen_rank.append(k.get("live_rank")), plan(),
+                                              {"source": "auto", "as_of": "2026-12-18"}, pd.DataFrame())[1:],
                  apply_buying_power_guard=lambda o, bp, **k: (seen_bp.append(bp), o)[1],
                  _todays_recorded_orders=lambda *a, **k: set(), log_event=lambda *a, **k: None,
                  reconcile_positions=lambda *a, **k: (pd.DataFrame(), True)).items():
@@ -147,6 +148,10 @@ check("buys_only: SELL skipped, BUY staged",
       and "STAGED" in res.set_index("Symbol").loc["BBB", "Status"], res.to_string())
 check("buys_only: sized on cash only (no sell proceeds)", seen_bp[-1] == 5000.0, seen_bp)
 check("buys_only: no deferred_buys", "deferred_buys" not in meta)
+check("only the Monday buys re-rank on live prices (live_rank)", seen_rank == [False, True], seen_rank)
+staged = json.load(open(pt.PENDING_ORDERS_JSON))["orders"]
+check("Monday BUY rows carry rerank (the fill check re-checks the live top 10)",
+      [(o["symbol"], o.get("rerank")) for o in staged] == [("BBB", True)], staged)
 
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 sys.exit(1 if FAIL else 0)
